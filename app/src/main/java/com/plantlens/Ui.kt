@@ -223,7 +223,7 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
     val addPart = pill("+ Add part")
     val gallery = pill("Gallery")
     val journal = pill("Journal")
-    val share = pill("Share app")
+    val share = pill("Share")
 
     private val top = LinearLayout(context)
     private val bottom = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -240,11 +240,14 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
         top.addView(context.label(20f, Palette.INK, true).apply {
             text = "PlantLens"
             setShadowLayer(8f, 0f, 2f, Color.BLACK)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-2, -2))     // the name is placed first, so it is never cut off
+        top.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        status.maxLines = 1
+        status.ellipsize = android.text.TextUtils.TruncateAt.END
         status.background = rounded(Palette.SURFACE, context.dp(20).toFloat())
         status.setPadding(context.dp(12), context.dp(7), context.dp(12), context.dp(7))
         share.textSize = 12f
-        top.addView(share, LinearLayout.LayoutParams(context.dp(84), context.dp(30)).apply { marginEnd = context.dp(6) })
+        top.addView(share, LinearLayout.LayoutParams(context.dp(64), context.dp(30)).apply { marginEnd = context.dp(6) })
         top.addView(status)
         addView(top, LayoutParams(-1, context.dp(56), Gravity.TOP))
 

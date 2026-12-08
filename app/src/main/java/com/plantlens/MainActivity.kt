@@ -154,7 +154,7 @@ class MainActivity : ComponentActivity() {
         }
         screen.journal.setOnClickListener { openJournal() }
         screen.card.setOnClickListener {
-            if (partCount > 0 || (!held && shownInfo == null)) return@setOnClickListener
+            if (testing || partCount > 0 || (!held && shownInfo == null)) return@setOnClickListener
             held = !held
             updateStatus()
         }
@@ -226,8 +226,8 @@ class MainActivity : ComponentActivity() {
 
     private fun updateStatus() {
         screen.status.text = when {
-            partCount > 0 -> "$partCount part${if (partCount > 1) "s" else ""} · shutter saves"
-            held -> "Held · tap card to resume"
+            partCount > 0 -> "$partCount part${if (partCount > 1) "s" else ""} added"
+            held -> "Held · tap card"
             else -> {
                 val place = if (locator.position != null) "Local" else "No location"
                 val speed = if (lastMs > 0) " · ${String.format(Locale.US, "%.1f", lastMs / 1000f)} s" else ""
@@ -715,6 +715,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun speedTest() {
+        // The test takes over the card, so let go of any held result or collected parts first.
+        if (partCount > 0) clearParts()
+        held = false
+        shownInfo = null
+        screen.reticle.tint(Palette.INK)
+        updateStatus()
         testing = true
         engine.cancelled = false
         enableButtons(false)
@@ -726,6 +732,7 @@ class MainActivity : ComponentActivity() {
                 Log.e(TAG, "speed test failed", t)
                 "The test failed: ${t.message}"
             }
+            identifier?.reset()
             steady.reset()
             runOnUiThread {
                 testing = false

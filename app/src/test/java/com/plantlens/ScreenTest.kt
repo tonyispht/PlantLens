@@ -41,14 +41,14 @@ class ScreenTest {
         save(b, name)
     }
 
-    private fun screen(name: String, info: CardInfo, wDp: Int, hDp: Int) {
+    private fun screen(name: String, info: CardInfo, wDp: Int, hDp: Int, state: String = "No location · 0.4 s  ⚙") {
         val c = RuntimeEnvironment.getApplication()
         val camera = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(scene()) }
         val s = Screen(c, camera)
         s.insets(c.dp(36), c.dp(24))
         s.card.show(info)
         s.reticle.tint(Palette.of(info.tone))
-        s.status.text = "Offline · 0.4 s"
+        s.status.text = state
         s.thumbnail.setImageBitmap(scene())
         draw(s, c.dp(wDp), c.dp(hDp), name)
     }
@@ -64,6 +64,7 @@ class ScreenTest {
             "DEADLY IF EATEN · could be Poison hemlock"), 360, 720)
         screen("unsure.png", card(Result(Level.UNSURE, 0.3f, "", others.map { Guess(it.label, 0.3f) })), 412, 915)
         screen("small.png", card(Result(Level.GENUS, 0.7f, "Acer", others.map { Guess(it.label, 0.23f) })), 360, 720)
+        screen("held.png", card(Result(Level.SPECIES, 0.91f, "Red maple", others)), 360, 720, "Held · tap card")
         val c = RuntimeEnvironment.getApplication()
         val photo = composePhoto(c, Bitmap.createScaledBitmap(scene(), 1200, 1600, true),
             card(Result(Level.SPECIES, 0.91f, "Red maple", others)),
