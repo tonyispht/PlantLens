@@ -70,6 +70,7 @@ class ResultCard(context: Context) : LinearLayout(context) {
     private val bar = Meter(context)
     private val origin = context.label(11f, Palette.INK, true).apply { letterSpacing = 0.06f }
     private val warning = context.label(13f, Palette.SOLID, true).apply { maxLines = 2 }
+    private val pet = context.label(12f, Palette.SUN, true).apply { maxLines = 2 }
     private val others = LinearLayout(context).apply { orientation = VERTICAL }
     val footer = context.label(11f, Palette.MUTED).apply { maxLines = 2; visibility = GONE }
     private val tip = context.label(12f, Palette.MUTED, true).apply { gravity = Gravity.CENTER; visibility = GONE }
@@ -98,6 +99,9 @@ class ResultCard(context: Context) : LinearLayout(context) {
         warning.setPadding(context.dp(10), context.dp(7), context.dp(10), context.dp(7))
         warning.background = rounded(Palette.DANGER, context.dp(10).toFloat())
         row(warning, 8)
+        pet.setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
+        pet.background = rounded(0, context.dp(10).toFloat(), Palette.SUN, context.dp(1))
+        row(pet, 6)
         row(title, 8)
         row(subtitle, 3)
         row(detail, 6)
@@ -117,6 +121,10 @@ class ResultCard(context: Context) : LinearLayout(context) {
         title.text = info.title
         warning.visibility = if (info.hazard == null) GONE else VISIBLE
         warning.text = info.hazard?.let { "\u26A0  $it" } ?: ""
+        pet.visibility = if (info.pet == null) GONE else VISIBLE
+        pet.text = info.pet?.let { "\uD83D\uDC3E  $it" } ?: ""
+        // With two warnings the card is tight, so the less urgent lines give way.
+        detail.visibility = if (info.hazard != null && info.pet != null) GONE else VISIBLE
         origin.visibility = if (info.origin == Origin.UNKNOWN) GONE else VISIBLE
         origin.text = when (info.origin) {
             Origin.NATIVE -> "NATIVE HERE"
@@ -134,8 +142,8 @@ class ResultCard(context: Context) : LinearLayout(context) {
         others.removeAllViews()
         if (info.others.isNotEmpty()) {
             val heading = if (info.tone == Tone.WEAK) "BEST GUESSES" else "ALSO POSSIBLE"
-            others.row(context.label(10f, Palette.MUTED, true).apply { text = heading; letterSpacing = 0.1f }, 2)
-            val room = (if (info.tone == Tone.GOOD || info.tone == Tone.FAIR) 2 else 3) - (if (info.hazard != null) 1 else 0)
+            val room = (if (info.tone == Tone.GOOD || info.tone == Tone.FAIR) 2 else 3) - (if (info.hazard != null) 1 else 0) - (if (info.pet != null) 1 else 0)
+            if (room > 0) others.row(context.label(10f, Palette.MUTED, true).apply { text = heading; letterSpacing = 0.1f }, 2)
             for (a in info.others.take(room)) {
                 val line = LinearLayout(context).apply { orientation = HORIZONTAL }
                 val name = if (a.name.equals(a.sci, true)) a.sci else "${a.name}  ·  ${a.sci}"
@@ -283,6 +291,7 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
     val addPart = pill("+ Add part")
     val gallery = pill("Gallery")
     val journal = pill("Journal")
+    val explore = pill("Explore")
     val share = pill("Share")
 
     private val top = LinearLayout(context)
@@ -312,7 +321,8 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
         addView(top, LayoutParams(-1, context.dp(56), Gravity.TOP))
 
         val tools = LinearLayout(context)
-        for (b in listOf(addPart, gallery, journal)) {
+        for (b in listOf(addPart, gallery, journal, explore)) {
+            b.textSize = 13f
             tools.addView(b, LinearLayout.LayoutParams(0, context.dp(40), 1f).apply { setMargins(context.dp(4), 0, context.dp(4), context.dp(8)) })
         }
         bottom.addView(tools, LinearLayout.LayoutParams(-1, context.dp(TOOLS)))

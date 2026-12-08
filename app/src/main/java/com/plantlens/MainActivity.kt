@@ -2,6 +2,7 @@ package com.plantlens
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -42,10 +43,14 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import java.io.File
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -57,6 +62,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var review: Review
     private lateinit var journalScreen: JournalScreen
     private lateinit var shareScreen: ShareScreen
+    private lateinit var exploreScreen: ExploreScreen
     private lateinit var journal: Journal
     private lateinit var locator: Locator
     private lateinit var engine: Engine
@@ -86,7 +92,12 @@ class MainActivity : ComponentActivity() {
     private var lastMs = 0L
 
     /** What the review screen is showing: a saved find, or a gallery result not yet saved. */
-    private class Shown(val picture: Bitmap, var uri: Uri?, val info: CardInfo, val sci: String, val time: Long, val where: Pair<Double, Double>?)
+    private class Shown(
+        val picture: Bitmap, var uri: Uri?, val info: CardInfo, val sci: String, val time: Long, val where: Pair<Double, Double>?,
+        val live: Boolean = false,          // taken with the camera just now
+        val plain: Bitmap? = null,          // the picture without the card, for sharing
+        var raw: String? = null,
+    )
     private var shown: Shown? = null
 
     private val outlines by lazy { Outline.read(assets.open("map.bin").use { it.readBytes() }) }
@@ -95,6 +106,7 @@ class MainActivity : ComponentActivity() {
         override fun handleOnBackPressed() = when {
             shareScreen.visibility == View.VISIBLE -> closeShare()
             review.visibility == View.VISIBLE -> closeReview()
+            exploreScreen.visibility == View.VISIBLE -> closeExplore()
             else -> closeJournal()
         }
     }
@@ -122,21 +134,27 @@ class MainActivity : ComponentActivity() {
         engine = Engine(this)
         updates = UpdateFlow(this)
         updates.tidy()
-        locator = Locator(this) { applyRegion(); updateStatus() }
+        locator = Locator(this) {
+            applyRegion()
+            updateStatus()
+            if (exploreScreen.visibility == View.VISIBLE) refreshExplore()
+        }
 
         preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
         screen = Screen(this, preview)
         review = Review(this).apply { visibility = View.GONE }
         journalScreen = JournalScreen(this) { outlines }.apply { visibility = View.GONE }
         shareScreen = ShareScreen(this).apply { visibility = View.GONE }
+        exploreScreen = ExploreScreen(this).apply { visibility = View.GONE }
         val root = FrameLayout(this)
-        for (v in listOf(screen, journalScreen, review, shareScreen)) root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        for (v in listOf(screen, journalScreen, exploreScreen, review, shareScreen)) root.addView(v, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             screen.insets(bars.top, bars.bottom)
             review.setPadding(0, bars.top, 0, bars.bottom)
             journalScreen.setPadding(0, bars.top, 0, bars.bottom)
+            exploreScreen.setPadding(0, bars.top, 0, bars.bottom)
             shareScreen.setPadding(dp(24), bars.top, dp(24), bars.bottom)
             insets
         }
@@ -158,6 +176,8 @@ class MainActivity : ComponentActivity() {
             else pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
         screen.journal.setOnClickListener { openJournal() }
+        screen.explore.setOnClickListener { openExplore() }
+        exploreScreen.close.setOnClickListener { closeExplore() }
         screen.card.setOnClickListener {
             if (testing || partCount > 0 || (!held && !holdable(shownInfo))) return@setOnClickListener
             held = !held
@@ -236,7 +256,7 @@ class MainActivity : ComponentActivity() {
 
     private fun enableButtons(on: Boolean) {
         screen.shutter.isEnabled = on
-        for (b in listOf(screen.addPart, screen.gallery)) { b.isEnabled = on; b.alpha = if (on) 1f else 0.4f }
+        for (b in listOf(screen.addPart, screen.gallery, screen.explore)) { b.isEnabled = on; b.alpha = if (on) 1f else 0.4f }
     }
 
     private fun updateStatus() {
@@ -249,8 +269,8 @@ class MainActivity : ComponentActivity() {
                 "$place$speed  ⚙"
             }
         }
-        screen.addPart.text = if (partCount > 0) "+ Add part ($partCount)" else "+ Add part"
-        screen.gallery.text = if (partCount > 0) "Clear parts" else "Gallery"
+        screen.addPart.text = if (partCount > 0) "+ Part ($partCount)" else "+ Add part"
+        screen.gallery.text = if (partCount > 0) "Clear" else "Gallery"
     }
 
     private fun loadModel() {
@@ -365,9 +385,10 @@ class MainActivity : ComponentActivity() {
                     Countdown.Phase.STARTED, Countdown.Phase.COUNTING -> {
                         if (phase == Countdown.Phase.STARTED) { steady.reset(); warnings = 0 }
                         // Two warnings in a row are shown at once, without waiting for the count.
-                        warnings = if (reading.hazard != null) warnings + 1 else 0
+                        warnings = if (reading.hazard != null || reading.pet?.fact?.deadly == true) warnings + 1 else 0
                         if (phase == Countdown.Phase.STARTED || warnings == 2) {
-                            info = lookingCard(if (warnings >= 2) card(reading).hazard else null) to ""
+                            val early = warnings >= 2
+                            info = lookingCard(if (early) humanWarning(reading) else null, if (early) petWarning(reading) else null) to ""
                         }
                     }
                     Countdown.Phase.FINISHED -> steady.accept(reading, start).let { r -> info = card(r) to sciOf(r) }
@@ -452,7 +473,7 @@ class MainActivity : ComponentActivity() {
                                 finishedCapture()
                             }
                         }
-                        kept != null -> runOnUiThread { finishPhoto(photo, kept.first, kept.second, where, 1) }
+                        kept != null -> runOnUiThread { finishPhoto(photo, photo, kept.first, kept.second, where, 1) }
                         else -> {
                             // The still is identified on its own, so the printed details match the picture.
                             val embedding = embed(square)
@@ -460,7 +481,7 @@ class MainActivity : ComponentActivity() {
                             val r = if (parts.isEmpty()) id.identifyOnce(embedding)
                             else id.identifyTogether(parts.map { it.first } + embedding)
                             val picture = if (parts.isEmpty()) photo else withInsets(photo, parts.map { it.second })
-                            runOnUiThread { finishPhoto(picture, card(r), sciOf(r), where, views) }
+                            runOnUiThread { finishPhoto(picture, photo, card(r), sciOf(r), where, views) }
                         }
                     }
                 } catch (t: Throwable) {
@@ -505,10 +526,10 @@ class MainActivity : ComponentActivity() {
         return composePhoto(this, photo, info, footer)
     }
 
-    private fun finishPhoto(photo: Bitmap, info: CardInfo, sci: String, where: Pair<Double, Double>?, views: Int) {
+    private fun finishPhoto(photo: Bitmap, plain: Bitmap, info: CardInfo, sci: String, where: Pair<Double, Double>?, views: Int) {
         try {
             val time = System.currentTimeMillis()
-            val find = Shown(compose(photo, info, time, views), null, info, sci, time, where)
+            val find = Shown(compose(photo, info, time, views), null, info, sci, time, where, live = true, plain = plain)
             worker.execute { parts.clear(); restart() }
             if (partCount > 0) { partCount = 0; shownInfo = null }
             keep(find) { finishedCapture(); openReview(find) }
@@ -522,10 +543,15 @@ class MainActivity : ComponentActivity() {
         worker.execute {
             try {
                 val uri = save(find.picture, find.info, Date(find.time))
+                val raw = find.plain?.let { keepPlain(it) }
                 runOnUiThread {
                     find.uri = uri
+                    find.raw = raw
+                    val before = achievements()
                     journal.add(Entry(uri.toString(), find.info.title, find.sci, find.info.chip, find.info.hazard,
-                        find.time, find.where?.first, find.where?.second))
+                        find.time, find.where?.first, find.where?.second,
+                        pet = find.info.pet, origin = find.info.origin, live = find.live, raw = raw))
+                    celebrate(before)
                     refreshThumbnail()
                     then()
                 }
@@ -594,7 +620,7 @@ class MainActivity : ComponentActivity() {
                 val info = card(r)
                 runOnUiThread {
                     try {
-                        val find = Shown(compose(photo, info, taken, 1), null, info, sciOf(r), taken, where)
+                        val find = Shown(compose(photo, info, taken, 1), null, info, sciOf(r), taken, where, plain = photo)
                         finishedCapture()
                         openReview(find)
                     } catch (t: Throwable) {
@@ -646,6 +672,106 @@ class MainActivity : ComponentActivity() {
         uncovered()
     }
 
+    private fun openExplore() {
+        screen.reticle.stopCount()
+        exploreScreen.visibility = View.VISIBLE
+        covered = true
+        back.isEnabled = true
+        refreshExplore()
+    }
+
+    private fun closeExplore() {
+        exploreScreen.visibility = View.GONE
+        uncovered()
+    }
+
+    private fun today() = LocalDate.now().toEpochDay()
+
+    /** Today's missions are picked once and kept, so they do not shift as you walk about or collect. */
+    private fun missions(): List<Label> {
+        val id = identifier ?: return emptyList()
+        val prefs = getPreferences(MODE_PRIVATE)
+        val kept = prefs.getString("missions", "")!!.split("|")
+        if (kept.size > 1 && kept[0] == today().toString()) return kept.drop(1).mapNotNull { id.find(it) }
+        // Also picked at the first find of the day, so it counts even if Explore has not been opened.
+        val picked = pickMissions(around(), journal.entries.map { it.sci }.toSet(), today())
+        if (picked.isNotEmpty()) {
+            prefs.edit().putString("missions", (listOf(today().toString()) + picked.map { it.sci }).joinToString("|")).apply()
+        }
+        return picked
+    }
+
+    /** The commonest plants here at this time of year; empty without a location. */
+    private fun around(): List<Label> {
+        val id = identifier ?: return emptyList()
+        val (lat, lng) = locator.position ?: return emptyList()
+        return regions?.nearby(lat, lng, month())?.take(40)?.map { id.label(it) } ?: emptyList()
+    }
+
+    private fun missionDays(): Set<Long> =
+        getPreferences(MODE_PRIVATE).getStringSet("missionDays", emptySet())!!.mapNotNull { it.toLongOrNull() }.toSet()
+
+    private fun bestStreak(days: Set<Long>) = days.maxOfOrNull { streak(days, it) } ?: 0
+
+    private fun refreshExplore() {
+        val id = identifier
+        val r = regions
+        val where = locator.position
+        val now = month()
+        // The region tables are read only here and on the worker, and never change once loaded.
+        val indices = if (id != null && r != null && where != null) r.nearby(where.first, where.second, now) else null
+        val around = around()
+        val local = if (indices != null) r!!.at(where!!.first, where.second, now, id!!.plants) else null
+        val note = when {
+            id == null -> "Still loading the plant list."
+            !locator.enabled || !locator.allowed -> "Turn on location (the pill at the top right of the camera) to see what is around you. It stays on your phone."
+            where == null -> "Waiting for a location fix. Try near a window or outdoors."
+            else -> "No records for this spot yet."
+        }
+        val mine = journal.entries.map { it.sci }.toSet()
+        val zone = ZoneId.systemDefault()
+        fun spot(l: Label, done: Boolean): Spot {
+            val i = indices?.firstOrNull { id!!.label(it).sci == l.sci }
+            val origin = when (i?.let { local?.status?.get(it)?.toInt() }) {
+                1 -> "native"
+                2 -> if (l.sci in INVASIVE) "invasive" else "introduced"
+                else -> ""
+            }
+            val alerts = listOfNotNull(
+                (HAZARDS[l.sci] ?: HAZARDS[l.genus])?.let { "\u26A0 ${it.banner}" },
+                (PET_HAZARDS[l.sci] ?: PET_HAZARDS[l.genus])?.let { "\uD83D\uDC3E ${it.banner}" },
+            )
+            return Spot(l.title, l.sci, origin, alerts.joinToString("   ").ifEmpty { null }, done)
+        }
+        val todays = missions().map { spot(it, missionDone(it.sci, journal.entries, today(), zone)) }
+        val days = missionDays()
+        exploreScreen.show(ExploreData(
+            todays, around.map { spot(it, it.sci in mine) }, note,
+            streak(days, today()), mine.count { it.isNotEmpty() },
+            badges(journal.entries, { identifier?.find(it) }, bestStreak(days)),
+        ))
+    }
+
+    /** What has been earned so far, to tell what a new find adds. */
+    private fun achievements(): Set<String> {
+        val days = missionDays()
+        val zone = ZoneId.systemDefault()
+        val done = missions().filter { missionDone(it.sci, journal.entries, today(), zone) }
+        val earned = badges(journal.entries, { identifier?.find(it) }, bestStreak(days)).filter { it.earned }
+        return (done.map { "Mission done: ${it.title}" } + earned.map { "Badge earned: ${it.title}" }).toSet()
+    }
+
+    private fun celebrate(before: Set<String>) {
+        val zone = ZoneId.systemDefault()
+        // Remember the day, so the streak survives even if the photo is later deleted.
+        if (missions().any { missionDone(it.sci, journal.entries, today(), zone) }) {
+            val days = missionDays() + today()
+            getPreferences(MODE_PRIVATE).edit().putStringSet("missionDays", days.map { it.toString() }.toSet()).apply()
+        }
+        val new = achievements() - before
+        if (new.isNotEmpty()) Toast.makeText(this, new.joinToString("\n"), Toast.LENGTH_LONG).show()
+    }
+
     private fun open(e: Entry) {
         worker.execute {
             val picture = try {
@@ -654,12 +780,12 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (picture == null) {
                     Toast.makeText(this, "That photo is gone, so it was removed from the journal.", Toast.LENGTH_LONG).show()
-                    journal.remove(e.uri)
+                    forget(e.uri)
                     refreshThumbnail()
                     if (journalScreen.visibility == View.VISIBLE) journalScreen.show(journal.entries, locator.position)
                 } else {
-                    val info = CardInfo(e.chip, Tone.NONE, null, e.title, e.sci, "", emptyList(), e.hazard)
-                    openReview(Shown(picture, Uri.parse(e.uri), info, e.sci, e.time, e.lat?.let { it to e.lng!! }))
+                    val info = CardInfo(e.chip, Tone.NONE, null, e.title, e.sci, "", emptyList(), e.hazard, e.origin, e.pet)
+                    openReview(Shown(picture, Uri.parse(e.uri), info, e.sci, e.time, e.lat?.let { it to e.lng!! }, raw = e.raw))
                 }
             }
         }
@@ -695,12 +821,55 @@ class MainActivity : ComponentActivity() {
             keep(find) { if (shown === find) openReview(find) }
             return
         }
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "image/jpeg"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        review.share.isEnabled = false
+        val facts = ShareFacts(
+            find.info.title, find.sci, identifier?.find(find.sci)?.family ?: "", find.info.chip, find.info.origin,
+            find.info.hazard, find.info.pet, SimpleDateFormat("d MMM yyyy", Locale.US).format(Date(find.time)),
+        )
+        worker.execute {
+            // Finds saved by older versions have no plain copy, so their saved photo is sent as it is.
+            val picture = try {
+                find.raw?.let { BitmapFactory.decodeFile(File(plainDir, it).path) }?.let { plain ->
+                    val folder = File(cacheDir, "shares").apply { deleteRecursively(); mkdirs() }
+                    val file = File(folder, "PlantLens_${System.currentTimeMillis()}.jpg")
+                    file.outputStream().use { composeShareCard(this, plain, facts).compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                    FileProvider.getUriForFile(this, "$packageName.files", file)
+                } ?: uri
+            } catch (t: Throwable) {
+                Log.e(TAG, "share card failed", t)
+                uri
+            }
+            runOnUiThread {
+                review.share.isEnabled = true
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/jpeg"
+                    putExtra(Intent.EXTRA_STREAM, picture)
+                    clipData = ClipData.newRawUri(null, picture)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                if (!isFinishing && !isDestroyed) startActivity(Intent.createChooser(send, "Share photo"))
+            }
         }
-        startActivity(Intent.createChooser(send, "Share photo"))
+    }
+
+    private val plainDir by lazy { File(filesDir, "plain") }
+
+    /** A smaller private copy of the picture, without the card, to build share cards from. */
+    private fun keepPlain(photo: Bitmap): String? = try {
+        val scale = minOf(1f, 1600f / maxOf(photo.width, photo.height))
+        val small = Bitmap.createScaledBitmap(photo, (photo.width * scale).toInt(), (photo.height * scale).toInt(), true)
+        plainDir.mkdirs()
+        val name = "${System.currentTimeMillis()}.jpg"
+        File(plainDir, name).outputStream().use { check(small.compress(Bitmap.CompressFormat.JPEG, 88, it)) }
+        name
+    } catch (e: Exception) {
+        Log.e(TAG, "no plain copy", e)
+        null
+    }
+
+    private fun forget(uri: String) {
+        journal.entries.firstOrNull { it.uri == uri }?.raw?.let { File(plainDir, it).delete() }
+        journal.remove(uri)
     }
 
     private fun deleteOrDiscard() {
@@ -712,7 +881,7 @@ class MainActivity : ComponentActivity() {
             } catch (e: SecurityException) {
                 Toast.makeText(this, "Removed from the journal. Delete the file in your gallery app.", Toast.LENGTH_LONG).show()
             }
-            journal.remove(uri.toString())
+            forget(uri.toString())
             refreshThumbnail()
         }
         closeReview()

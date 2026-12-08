@@ -8,6 +8,7 @@ import java.io.File
 class Entry(
     val uri: String, val title: String, val sci: String, val chip: String, val hazard: String?,
     val time: Long, val lat: Double?, val lng: Double?,
+    val pet: String? = null, val origin: Origin = Origin.UNKNOWN, val live: Boolean = false, val raw: String? = null,
 )
 
 /** Every saved find, newest first, in a small file private to the app. Main thread only. */
@@ -26,6 +27,10 @@ class Journal(context: Context) {
                         if (o.has("hazard")) o.getString("hazard") else null, o.getLong("time"),
                         if (o.has("lat")) o.getDouble("lat") else null,
                         if (o.has("lng")) o.getDouble("lng") else null,
+                        pet = if (o.has("pet")) o.getString("pet") else null,
+                        origin = Origin.entries.firstOrNull { it.name == o.optString("origin") } ?: Origin.UNKNOWN,
+                        live = o.optBoolean("live"),
+                        raw = if (o.has("raw")) o.getString("raw") else null,
                     ))
                 }
             } catch (e: Exception) {
@@ -48,6 +53,10 @@ class Journal(context: Context) {
             e.hazard?.let { o.put("hazard", it) }
             e.lat?.let { o.put("lat", it) }
             e.lng?.let { o.put("lng", it) }
+            e.pet?.let { o.put("pet", it) }
+            if (e.origin != Origin.UNKNOWN) o.put("origin", e.origin.name)
+            if (e.live) o.put("live", true)
+            e.raw?.let { o.put("raw", it) }
             a.put(o)
         }
         val next = File(file.path + ".new")

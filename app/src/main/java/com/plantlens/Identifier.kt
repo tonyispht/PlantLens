@@ -53,11 +53,13 @@ enum class Level { NO_PLANT, OTHER_LIFE, SPECIES, GENUS, FAMILY, UNSURE }
 
 class Hazard(val danger: Danger, val name: String)
 
+class PetHazard(val fact: PetFact, val name: String)
+
 enum class Origin { UNKNOWN, NATIVE, INTRODUCED, INVASIVE }
 
 class Result(
     val level: Level, val prob: Float, val name: String, val top: List<Guess>,
-    val hazard: Hazard? = null, val origin: Origin = Origin.UNKNOWN,
+    val hazard: Hazard? = null, val origin: Origin = Origin.UNKNOWN, val pet: PetHazard? = null,
 )
 
 class Identifier(labelLines: List<String>, private val index: ByteArray) {
@@ -67,6 +69,9 @@ class Identifier(labelLines: List<String>, private val index: ByteArray) {
     init { require(index.size == labels.size * DIM) { "index/label mismatch" } }
 
     val plantCount = labels.count { it.kind == 1 }
+    private val bySci = labels.filter { it.kind == 1 }.associateBy { it.sci }
+    fun label(i: Int): Label = labels[i]
+    fun find(sci: String): Label? = bySci[sci]
     val plants = BooleanArray(labels.size) { labels[it].kind == 1 }
 
     /** What is known about the user's surroundings; null means weigh every species equally. */
@@ -159,15 +164,16 @@ class Identifier(labelLines: List<String>, private val index: ByteArray) {
             }
         }
         val top = best.map { Guess(labels[it], prob[it]) }
-        val hazard = hazardAmong(prob)
+        val hazard = among(prob, HAZARDS, { it.threshold }, { it.ordinal })?.let { Hazard(it.first, it.second) }
+        val pet = among(prob, PET_HAZARDS, { it.threshold }, { if (it.deadly) 0 else 1 })?.let { PetHazard(it.first, it.second) }
         val g = genus.maxByOrNull { it.value }!!
         val f = family.maxByOrNull { it.value }
         return when {
             top[0].prob >= 0.5f ->
-                Result(Level.SPECIES, top[0].prob, top[0].label.title, top, hazard, origin(best[0]))
-            g.value >= 0.6f -> Result(Level.GENUS, g.value, g.key, top, hazard)
-            f != null && f.value >= 0.6f -> Result(Level.FAMILY, f.value, f.key, top, hazard)
-            else -> Result(Level.UNSURE, top[0].prob, "", top, hazard)
+                Result(Level.SPECIES, top[0].prob, top[0].label.title, top, hazard, origin(best[0]), pet)
+            g.value >= 0.6f -> Result(Level.GENUS, g.value, g.key, top, hazard, pet = pet)
+            f != null && f.value >= 0.6f -> Result(Level.FAMILY, f.value, f.key, top, hazard, pet = pet)
+            else -> Result(Level.UNSURE, top[0].prob, "", top, hazard, pet = pet)
         }
     }
 
@@ -177,22 +183,25 @@ class Identifier(labelLines: List<String>, private val index: ByteArray) {
         else -> Origin.UNKNOWN
     }
 
-    /** The most serious hazard that is a real possibility, even if it is not the top answer. */
-    private fun hazardAmong(prob: FloatArray): Hazard? {
+    /**
+     * The most serious listed thing that is a real possibility, even if it is not the top answer,
+     * with the name of its likeliest member. [severity] orders them, lowest first.
+     */
+    private fun <T> among(prob: FloatArray, listed: Map<String, T>, threshold: (T) -> Float, severity: (T) -> Int): Pair<T, String>? {
         val mass = HashMap<String, Float>()
         val strongest = HashMap<String, Int>()
         for (i in prob.indices) {
             val l = labels[i]
             if (l.kind != 1 || prob[i] <= 0f) continue
-            val key = when { l.sci in HAZARDS -> l.sci; l.genus in HAZARDS -> l.genus; else -> continue }
+            val key = when { l.sci in listed -> l.sci; l.genus in listed -> l.genus; else -> continue }
             mass.merge(key, prob[i], Float::plus)
             val s = strongest[key]
             if (s == null || prob[i] > prob[s]) strongest[key] = i
         }
-        val real = mass.filter { it.value >= HAZARDS.getValue(it.key).threshold }
-        val worst = real.keys.minWithOrNull(compareBy<String> { HAZARDS.getValue(it).ordinal }.thenByDescending { real.getValue(it) })
+        val real = mass.filter { it.value >= threshold(listed.getValue(it.key)) }
+        val worst = real.keys.minWithOrNull(compareBy<String> { severity(listed.getValue(it)) }.thenByDescending { real.getValue(it) })
             ?: return null
-        return Hazard(HAZARDS.getValue(worst), labels[strongest.getValue(worst)].title)
+        return listed.getValue(worst) to labels[strongest.getValue(worst)].title
     }
 
     private fun dot(a: FloatArray, b: FloatArray): Float { var s = 0f; for (i in a.indices) s += a[i] * b[i]; return s }
@@ -212,18 +221,22 @@ class Alternative(val name: String, val sci: String, val percent: Int)
 class CardInfo(
     val chip: String, val tone: Tone, val percent: Int?, val title: String,
     val subtitle: String, val detail: String, val others: List<Alternative>,
-    val hazard: String? = null, val origin: Origin = Origin.UNKNOWN,
+    val hazard: String? = null, val origin: Origin = Origin.UNKNOWN, val pet: String? = null,
 )
 
 private fun pct(p: Float) = (p * 100).toInt()
 
+private fun warning(r: Result, banner: String, name: String) =
+    "$banner · ${if (r.level == Level.SPECIES && name == r.name) name else "could be $name"}"
+
+fun humanWarning(r: Result): String? = r.hazard?.let { warning(r, it.danger.banner, it.name) }
+
+fun petWarning(r: Result): String? = r.pet?.let { warning(r, it.fact.banner, it.name) }
+
 fun card(r: Result): CardInfo {
     val c = plainCard(r)
-    val warning = r.hazard?.let {
-        val surely = r.level == Level.SPECIES && it.name == r.name
-        "${it.danger.banner} · ${if (surely) it.name else "could be ${it.name}"}"
-    }
-    return CardInfo(c.chip, c.tone, c.percent, c.title, c.subtitle, c.detail, c.others, warning, r.origin)
+    return CardInfo(c.chip, c.tone, c.percent, c.title, c.subtitle, c.detail, c.others,
+        humanWarning(r), r.origin, petWarning(r))
 }
 
 private fun plainCard(r: Result): CardInfo {
@@ -283,7 +296,8 @@ class Steady {
             return if (clear || agreeing(r, 3) >= 2) accept(r, now) else null
         }
         // A warning is not made to wait: show it as soon as two readings raise it.
-        if (r.hazard != null && current.hazard == null && recent.toList().takeLast(3).count { it.hazard != null } >= 2) {
+        fun raised(has: (Result) -> Boolean) = has(r) && !has(current) && recent.toList().takeLast(3).count(has) >= 2
+        if (raised { it.hazard != null } || raised { it.pet?.fact?.deadly == true }) {
             return accept(r, now)
         }
         if (now - shownAt < MIN_SHOW_MS) return null
@@ -352,5 +366,5 @@ class Countdown {
 }
 
 /** The card while the countdown runs. A warning does not wait for it. */
-fun lookingCard(warning: String?) = CardInfo("LOOKING", Tone.NONE, null, "Hold it there", "",
-    "Keep the plant in the square until the count ends.", emptyList(), warning)
+fun lookingCard(warning: String?, pet: String? = null) = CardInfo("LOOKING", Tone.NONE, null, "Hold it there", "",
+    "Keep the plant in the square until the count ends.", emptyList(), warning, pet = pet)

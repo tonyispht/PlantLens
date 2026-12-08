@@ -16,6 +16,9 @@ Open the file and allow your browser to install apps when Android asks.
 - Warns about a list of dangerous plants. **The list is not complete. No warning does not mean safe.**
 - Identifies photos from your gallery
 - Keeps a journal of finds with a map
+- Warns about plants that harm cats and dogs, from a list checked against the ASPCA and Pet Poison Helpline. **This list is not complete either.**
+- **Explore:** plants commonly recorded around you this season, three daily missions drawn from them, and badges for your collection
+- Shares a find as a picture card (no location on it)
 - Counts down while you hold on a new plant, then names it
 - Updates itself from this repository when you ask it to (settings, the ⚙ at the top)
 

@@ -42,3 +42,40 @@ val INVASIVE: Set<String> = list(
     "Sorghum halepense, Arundo donax, Cytisus scoparius, Rubus armeniacus, Rubus phoenicolasius, " +
     "Ampelopsis glandulosa, Vincetoxicum nigrum, Phragmites australis, Conium maculatum, Pastinaca sativa"
 ).toSet()
+
+/**
+ * Plants that harm cats and dogs. Checked against the ASPCA's toxic plant lists for cats and dogs
+ * (aspca.org/toxic) and, for grapes and jimson weed, Pet Poison Helpline. Some entries are widened
+ * from the listed species to the whole genus, to err on the side of warning. A plant missing from
+ * this list is NOT thereby safe, and the app never says one is.
+ */
+class PetFact(val cats: Boolean, val dogs: Boolean, val deadly: Boolean) {
+    val threshold get() = if (deadly) 0.04f else 0.15f
+    val banner: String get() {
+        val who = if (cats && dogs) "CATS & DOGS" else if (cats) "CATS" else "DOGS"
+        return if (deadly) "CAN KILL $who" else "TOXIC TO $who"
+    }
+}
+
+val PET_HAZARDS: Map<String, PetFact> = buildMap {
+    fun add(fact: PetFact, names: String) = list(names).forEach { put(it, fact) }
+    add(PetFact(cats = true, dogs = false, deadly = true), "Lilium, Hemerocallis")
+    add(PetFact(cats = true, dogs = true, deadly = true),
+        "Cycas, Zamia, Nerium oleander, Taxus, Digitalis, Colchicum, Convallaria, Ricinus communis, Abrus precatorius")
+    add(PetFact(cats = true, dogs = true, deadly = false),
+        "Rhododendron, Kalmia, Dieffenbachia, Philodendron, Epipremnum aureum, Spathiphyllum, Zantedeschia, Monstera, " +
+        "Tulipa, Narcissus, Hyacinthus, Allium, Aloe vera, Crassula ovata, Dracaena, Ficus benjamina, Hedera, " +
+        "Euphorbia pulcherrima, Euphorbia tirucalli, Kalanchoe, Cyclamen, Hydrangea, Iris, Wisteria, Melia azedarach, " +
+        "Aesculus, Asclepias, Lantana camara, Brunfelsia, Schefflera, Datura")
+    add(PetFact(cats = false, dogs = true, deadly = false), "Vitis, Macadamia")
+}
+
+/** Genera that are mostly trees, for the tree badge. */
+val TREES: Set<String> = list(
+    "Abies, Acer, Aesculus, Ailanthus, Albizia, Alnus, Amelanchier, Arbutus, Asimina, Betula, Carpinus, Carya, " +
+    "Castanea, Catalpa, Cedrus, Celtis, Cercis, Chamaecyparis, Cladrastis, Cornus, Crataegus, Cupressus, Diospyros, " +
+    "Eucalyptus, Fagus, Fraxinus, Ginkgo, Gleditsia, Gymnocladus, Halesia, Juglans, Juniperus, Larix, Liquidambar, " +
+    "Liriodendron, Maclura, Magnolia, Malus, Metasequoia, Morus, Nyssa, Ostrya, Oxydendrum, Paulownia, Picea, Pinus, " +
+    "Platanus, Populus, Prunus, Pseudotsuga, Pyrus, Quercus, Robinia, Salix, Sassafras, Sequoia, Sequoiadendron, " +
+    "Taxodium, Thuja, Tilia, Tsuga, Ulmus, Zelkova"
+).toSet()

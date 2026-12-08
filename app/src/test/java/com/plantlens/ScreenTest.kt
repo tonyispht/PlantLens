@@ -67,6 +67,27 @@ class ScreenTest {
         screen("smallhazard.png", CardInfo("NOT SURE", Tone.WEAK, null, "Not sure yet", "", "Try a single leaf, flower or the bark.",
             listOf(Alternative("Wild carrot", "Daucus carota", 31), Alternative("Poison hemlock", "Conium maculatum", 26), Alternative("Elderberry", "Sambucus canadensis", 6)),
             "DEADLY IF EATEN · could be Poison hemlock"), 360, 720)
+        screen("both.png", CardInfo("LIKELY", Tone.FAIR, 62, "Japanese yew", "Taxus cuspidata",
+            "Family Taxaceae  ·  Order Cupressales", listOf(Alternative("English yew", "Taxus baccata", 21), Alternative("Eastern hemlock", "Tsuga canadensis", 6)),
+            "DEADLY IF EATEN · could be Japanese yew", Origin.INTRODUCED, "CAN KILL CATS & DOGS · could be Japanese yew"), 360, 720)
+        screen("pet.png", card(Result(Level.SPECIES, 0.91f, "Red maple", others)).let {
+            CardInfo(it.chip, it.tone, it.percent, "Golden pothos", "Epipremnum aureum", "Family Araceae  ·  Order Alismatales", it.others,
+                pet = "TOXIC TO CATS & DOGS · Golden pothos") }, 360, 720)
+        val app = RuntimeEnvironment.getApplication()
+        save(composeShareCard(app, scene(), ShareFacts("Red maple", "Acer rubrum", "Sapindaceae", "CONFIDENT", Origin.NATIVE, null, null, "8 Dec 2026")), "card.png")
+        save(composeShareCard(app, scene(), ShareFacts("Common foxglove with a very long second name", "Digitalis purpurea", "Plantaginaceae", "LIKELY", Origin.INVASIVE,
+            "DEADLY IF EATEN · Common foxglove", "CAN KILL CATS & DOGS · could be Common foxglove", "8 Dec 2026")), "cardwarn.png")
+        val spots = listOf(
+            Spot("Eastern white pine", "Pinus strobus", "native", null, true),
+            Spot("English ivy", "Hedera helix", "invasive", "\uD83D\uDC3E TOXIC TO CATS & DOGS", false),
+            Spot("American holly", "Ilex opaca", "native", "\u26A0 POISONOUS IF EATEN", false),
+        )
+        val explore = ExploreScreen(app)
+        explore.show(ExploreData(spots, spots, "", 4, 12, badges(emptyList(), { null }, 4)))
+        for (t in ExploreScreen.Tab.entries) {
+            explore.select(t)
+            draw(explore, app.dp(360), app.dp(720), "explore_${t.name.lowercase()}.png")
+        }
         screen("unsure.png", card(Result(Level.UNSURE, 0.3f, "", others.map { Guess(it.label, 0.3f) })), 412, 915)
         screen("small.png", card(Result(Level.GENUS, 0.7f, "Acer", others.map { Guess(it.label, 0.23f) })), 360, 720)
         screen("held.png", card(Result(Level.SPECIES, 0.91f, "Red maple", others)), 360, 720, "Held · tap card")
