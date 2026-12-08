@@ -1,5 +1,6 @@
 package com.plantlens
 
+import android.os.SystemClock
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -161,6 +162,50 @@ class Reticle(context: Context) : View(context) {
 
     fun tint(color: Int) { accent = color; invalidate() }
 
+    private var countEnd = 0L
+    private var countTotal = 1L
+    private val disc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = context.dp(5).toFloat()
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val digits = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Palette.INK
+        textAlign = Paint.Align.CENTER
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+    val counting: Boolean get() = countEnd > 0
+
+    /** Shows a ring that fills as the seconds run down. */
+    fun count(remaining: Long, total: Long) {
+        countEnd = SystemClock.uptimeMillis() + remaining
+        countTotal = total
+        invalidate()
+    }
+
+    fun stopCount() {
+        if (countEnd == 0L) return
+        countEnd = 0
+        invalidate()
+    }
+
+    private fun drawCount(canvas: Canvas) {
+        val left = (countEnd - SystemClock.uptimeMillis()).coerceAtLeast(0)
+        val r = minOf(context.dp(38).toFloat(), square.width() / 4)
+        val x = square.centerX()
+        val y = square.centerY()
+        canvas.drawCircle(x, y, r, disc)
+        ring.color = 0x44FFFFFF
+        canvas.drawCircle(x, y, r, ring)
+        ring.color = Palette.of(Tone.GOOD)
+        canvas.drawArc(x - r, y - r, x + r, y + r, -90f, 360f * (1f - left.toFloat() / countTotal), false, ring)
+        digits.textSize = r
+        val text = if (left > 0) ((left + 999) / 1000).toString() else "…"
+        canvas.drawText(text, x, y - (digits.ascent() + digits.descent()) / 2, digits)
+        if (left > 0) postInvalidateOnAnimation()
+    }
+
     fun place(left: Float, top: Float, side: Float) { square.set(left, top, left + side, top + side); invalidate() }
 
     override fun onDraw(canvas: Canvas) {
@@ -184,6 +229,7 @@ class Reticle(context: Context) : View(context) {
                 canvas.drawPath(path, line)
             }
         }
+        if (counting) drawCount(canvas)
     }
 }
 

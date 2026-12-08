@@ -9,8 +9,8 @@ android {
         applicationId = "com.plantlens"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug"); isMinifyEnabled = false } }
@@ -18,10 +18,11 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     lint { checkReleaseBuilds = false }
-    testOptions { unitTests { isIncludeAndroidResources = true; all { it.systemProperty("robolectric.offline", "true"); it.systemProperty("robolectric.dependency.dir", "/home/claude/robo") } } }
+    testOptions { unitTests { isIncludeAndroidResources = true; all { t -> System.getenv("ROBOLECTRIC_JARS")?.let { t.systemProperty("robolectric.offline", "true"); t.systemProperty("robolectric.dependency.dir", it) } } } }
 }
 dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")

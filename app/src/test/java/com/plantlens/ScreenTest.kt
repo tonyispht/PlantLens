@@ -5,6 +5,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.view.View
 import android.widget.ImageView
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -41,7 +44,7 @@ class ScreenTest {
         save(b, name)
     }
 
-    private fun screen(name: String, info: CardInfo, wDp: Int, hDp: Int, state: String = "No location · 0.4 s  ⚙") {
+    private fun screen(name: String, info: CardInfo, wDp: Int, hDp: Int, state: String = "No location · 0.4 s  ⚙", count: Long = 0) {
         val c = RuntimeEnvironment.getApplication()
         val camera = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(scene()) }
         val s = Screen(c, camera)
@@ -49,6 +52,7 @@ class ScreenTest {
         s.card.show(info)
         s.reticle.tint(Palette.of(info.tone))
         s.status.text = state
+        if (count > 0) s.reticle.count(count, Countdown.LOOK_MS)
         s.thumbnail.setImageBitmap(scene())
         draw(s, c.dp(wDp), c.dp(hDp), name)
     }
@@ -65,6 +69,7 @@ class ScreenTest {
         screen("unsure.png", card(Result(Level.UNSURE, 0.3f, "", others.map { Guess(it.label, 0.3f) })), 412, 915)
         screen("small.png", card(Result(Level.GENUS, 0.7f, "Acer", others.map { Guess(it.label, 0.23f) })), 360, 720)
         screen("held.png", card(Result(Level.SPECIES, 0.91f, "Red maple", others)), 360, 720, "Held · tap card")
+        screen("counting.png", lookingCard("DEADLY IF EATEN · could be Poison hemlock"), 360, 720, count = 1900)
         val c = RuntimeEnvironment.getApplication()
         val photo = composePhoto(c, Bitmap.createScaledBitmap(scene(), 1200, 1600, true),
             card(Result(Level.SPECIES, 0.91f, "Red maple", others)),
@@ -158,5 +163,86 @@ class ScreenTest {
         assertEquals(Origin.INVASIVE, id.identifyOnce(vectorFor("Ailanthus altissima")).origin)
         assertEquals("Acer rubrum", id.identifyTogether(listOf(vectorFor("Acer rubrum"), vectorFor("Acer rubrum"))).top[0].label.sci)
         assertEquals(null, regions.at(-50.0, -130.0, 6, id.plants))   // open South Pacific
+    }
+
+    @Test @Config(sdk = [34])
+    fun countdownBeforeNaming() {
+        val maple = Result(Level.SPECIES, 0.91f, "Red maple", others)
+        val oak = Result(Level.SPECIES, 0.9f, "White oak", others)
+        val none = Result(Level.NO_PLANT, 0f, "", emptyList())
+        val c = Countdown()
+        assertEquals(Countdown.Phase.IDLE, c.offer(none, false, 0))
+        assertEquals(Countdown.Phase.STARTED, c.offer(maple, false, 1000))
+        assertEquals(3000L, c.remaining(1000))
+        assertEquals(Countdown.Phase.COUNTING, c.offer(maple, false, 2500))
+        assertEquals(Countdown.Phase.COUNTING, c.offer(none, false, 2900))      // one bad frame
+        assertEquals(Countdown.Phase.FINISHED, c.offer(maple, false, 4100))
+        assertEquals(Countdown.Phase.SETTLED, c.offer(maple, false, 4500))
+        assertEquals(Countdown.Phase.SETTLED, c.offer(maple, true, 4900))       // a wobble, same plant
+        assertEquals(Countdown.Phase.STARTED, c.offer(oak, true, 5300))         // moved to another
+        assertEquals(Countdown.Phase.STARTED, c.offer(maple, true, 5700))       // moved again mid-count
+        assertEquals(3000L, c.remaining(5700))
+        assertEquals(Countdown.Phase.COUNTING, c.offer(none, false, 6100))
+        assertEquals(Countdown.Phase.IDLE, c.offer(none, false, 6500))          // plant gone
+        assertEquals(Countdown.Phase.STARTED, c.offer(maple, false, 6900))
+    }
+
+    @Test @Config(sdk = [34])
+    fun updateReading() {
+        assertTrue(Updater.newer("0.4", "0.3.1"))
+        assertTrue(Updater.newer("v0.3.1", "0.3"))
+        assertTrue(Updater.newer("0.10", "0.9"))
+        assertFalse(Updater.newer("0.4", "0.4"))
+        assertFalse(Updater.newer("0.4", "0.4.0"))
+        val u = Updater.parse("""{"tag_name":"v9.1","assets":[{"name":"PlantLens.apk","size":12,
+            "digest":"sha256:abc","browser_download_url":"https://example.com/PlantLens.apk"}]}""")!!
+        assertEquals("9.1", u.version); assertEquals(12L, u.size); assertEquals("abc", u.sha256)
+        assertNull(Updater.parse("""{"tag_name":"v9","assets":[]}"""))
+    }
+
+    @Test @Config(sdk = [34])
+    fun updateDownloadResumesAndChecks() {
+        val body = ByteArray(300_000) { (it * 31).toByte() }
+        val ranges = mutableListOf<String?>()
+        val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (!server.isClosed) runCatching {
+                server.accept().use { socket ->
+                    val head = socket.getInputStream().bufferedReader()
+                    var range: String? = null
+                    while (true) {
+                        val line = head.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Range:", true)) range = line.substringAfter(':').trim()
+                    }
+                    ranges.add(range)
+                    val from = range?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+                    val out = socket.getOutputStream()
+                    val status = if (from > 0) "206 Partial Content" else "200 OK"
+                    out.write("HTTP/1.1 $status\r\nContent-Length: ${body.size - from}\r\nConnection: close\r\n\r\n".toByteArray())
+                    out.write(body, from, body.size - from)
+                    out.flush()
+                }
+            }
+        }
+        try {
+            val dir = java.nio.file.Files.createTempDirectory("u").toFile()
+            val sum = File(dir, "ref").apply { writeBytes(body) }.let { Updater.sha256(it) }
+            val url = "http://127.0.0.1:${server.localPort}/a"
+            val file = File(dir, "a.apk")
+            var reads = 0
+            assertFalse(Updater.download(Update("1", url, body.size.toLong(), sum), file, { ++reads > 1 }) {})
+            val partial = file.length()
+            assertTrue(partial in 1 until body.size)
+            assertTrue(Updater.download(Update("1", url, body.size.toLong(), sum), file, { false }) {})
+            assertEquals("bytes=$partial-", ranges.last())
+            assertArrayEquals(body, file.readBytes())
+            file.delete()
+            val bad = runCatching { Updater.download(Update("1", url, body.size.toLong(), "00"), file, { false }) {} }
+            assertTrue(bad.isFailure)
+            assertFalse(file.exists())
+        } finally {
+            server.close()
+        }
     }
 }

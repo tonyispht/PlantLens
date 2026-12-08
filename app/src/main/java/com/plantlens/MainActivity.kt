@@ -60,13 +60,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var journal: Journal
     private lateinit var locator: Locator
     private lateinit var engine: Engine
+    private lateinit var updates: UpdateFlow
     private var camera: LifecycleCameraController? = null
 
     private val worker = Executors.newSingleThreadExecutor()
-    // The next five are only touched on the worker thread.
+    // These are only touched on the worker thread.
     private var identifier: Identifier? = null
     private var regions: Regions? = null
     private val steady = Steady()
+    private val countdown = Countdown()
+    private var warnings = 0
     private val input = FloatArray(3 * INPUT * INPUT)
     private val parts = ArrayList<Pair<FloatArray, Bitmap>>()   // several views of one plant
 
@@ -117,6 +120,8 @@ class MainActivity : ComponentActivity() {
         }
         journal = Journal(this)
         engine = Engine(this)
+        updates = UpdateFlow(this)
+        updates.tidy()
         locator = Locator(this) { applyRegion(); updateStatus() }
 
         preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
@@ -184,7 +189,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() { super.onResume(); locator.start() }
+    override fun onResume() { super.onResume(); locator.start(); updates.resumed() }
 
     override fun onPause() { super.onPause(); locator.stop() }
 
@@ -192,12 +197,16 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         engine.cancelled = true
+        updates.stopped()
+        screen.reticle.stopCount()
+        if (!worker.isShutdown) worker.execute { restart() }
         camera?.enableTorch(false)
         screen.torch.text = "Light"
         screen.torch.setTextColor(Palette.INK)
     }
 
     private fun openShare() {
+        screen.reticle.stopCount()
         shareScreen.visibility = View.VISIBLE
         covered = true
         back.isEnabled = true
@@ -343,13 +352,31 @@ class MainActivity : ComponentActivity() {
             if (!ready || held || capturing || covered || testing || partCount > 0 || screen.reticle.square.isEmpty) return
             try {
                 val start = SystemClock.elapsedRealtime()
-                val change = steady.offer(id.identify(embed(underReticle(it.toBitmap(), it))), start)
-                val info = change?.let { r -> card(r) to sciOf(r) }
+                val reading = id.identify(embed(underReticle(it.toBitmap(), it)))
+                val phase = countdown.offer(reading, id.changed, start)
+                var info: Pair<CardInfo, String>? = null
+                when (phase) {
+                    Countdown.Phase.STARTED, Countdown.Phase.COUNTING -> {
+                        if (phase == Countdown.Phase.STARTED) { steady.reset(); warnings = 0 }
+                        // Two warnings in a row are shown at once, without waiting for the count.
+                        warnings = if (reading.hazard != null) warnings + 1 else 0
+                        if (phase == Countdown.Phase.STARTED || warnings == 2) {
+                            info = lookingCard(if (warnings >= 2) card(reading).hazard else null) to ""
+                        }
+                    }
+                    Countdown.Phase.FINISHED -> steady.accept(reading, start).let { r -> info = card(r) to sciOf(r) }
+                    else -> steady.offer(reading, start)?.let { r -> info = card(r) to sciOf(r) }
+                }
                 val now = SystemClock.elapsedRealtime()
                 val ms = now - start
+                val left = countdown.remaining(now)
+                val counting = phase == Countdown.Phase.STARTED || phase == Countdown.Phase.COUNTING
                 runOnUiThread {
-                    if (!held && !capturing && partCount == 0) {
-                        if (info != null) display(info.first, info.second)
+                    if (!held && !capturing && !covered && !testing && partCount == 0) {
+                        info?.let { i -> display(i.first, i.second) }
+                        // The card cannot be held or printed until the count is over.
+                        if (counting) { shownInfo = null; screen.reticle.count(left, Countdown.LOOK_MS) }
+                        else screen.reticle.stopCount()
                         lastMs = ms
                         // The timing is refreshed only now and then, so it does not flicker.
                         if (now - statusAt > 5000) { statusAt = now; updateStatus() }
@@ -360,6 +387,13 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread { message("Something went wrong", t.toString()) }
             }
         }
+    }
+
+    /** Forget what was in view, so the next plant is counted afresh. Worker thread. */
+    private fun restart() {
+        identifier?.reset()
+        steady.reset()
+        countdown.reset()
     }
 
     private var shownSci = ""
@@ -383,6 +417,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         capturing = true
+        screen.reticle.stopCount()
         val kept = if (held && partCount == 0 && !addOnly) shownInfo?.let { it to shownSci } else null
         val where = locator.position
         enableButtons(false)
@@ -449,7 +484,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clearParts() {
-        worker.execute { parts.clear(); steady.reset() }
+        worker.execute { parts.clear(); restart() }
         partCount = 0
         shownInfo = null
         updateStatus()
@@ -467,7 +502,7 @@ class MainActivity : ComponentActivity() {
         try {
             val time = System.currentTimeMillis()
             val find = Shown(compose(photo, info, time, views), null, info, sci, time, where)
-            worker.execute { parts.clear(); steady.reset() }
+            worker.execute { parts.clear(); restart() }
             if (partCount > 0) { partCount = 0; shownInfo = null }
             keep(find) { finishedCapture(); openReview(find) }
         } catch (t: Throwable) {
@@ -592,6 +627,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openJournal() {
+        screen.reticle.stopCount()
         journalScreen.show(journal.entries, locator.position)
         journalScreen.visibility = View.VISIBLE
         covered = true
@@ -623,6 +659,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openReview(find: Shown) {
+        screen.reticle.stopCount()
         shown = find
         review.show(find.picture, find.uri != null)
         review.visibility = View.VISIBLE
@@ -640,7 +677,7 @@ class MainActivity : ComponentActivity() {
     private fun uncovered() {
         covered = false
         back.isEnabled = false
-        worker.execute { identifier?.reset(); steady.reset() }
+        worker.execute { restart() }
     }
 
     private fun shareOrSave() {
@@ -686,10 +723,11 @@ class MainActivity : ComponentActivity() {
         val items = arrayOf(
             if (locator.enabled) "Stop using my location" else "Use my location",
             "Run speed test (about a minute)",
+            "Check for updates (needs internet)",
             "\u2615 Buy me a coffee (opens your browser)",
         )
         AlertDialog.Builder(this)
-            .setTitle("$place\nRunning on: ${engine.backend.name}")
+            .setTitle("$place\nRunning on: ${engine.backend.name}\nVersion ${packageManager.getPackageInfo(packageName, 0).versionName}")
             .setItems(items) { _, which ->
                 if (which == 0) {
                     if (locator.enabled) locator.enabled = false
@@ -700,12 +738,12 @@ class MainActivity : ComponentActivity() {
                     }
                     applyRegion()
                     updateStatus()
-                } else if (which == 1) speedTest() else support()
+                } else if (which == 1) speedTest() else if (which == 2) updates.check() else support()
             }
             .show()
     }
 
-    /** Hands the link to the browser; the app itself has no internet permission. */
+    /** Hands the link to the browser. */
     private fun support() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SUPPORT_URL)))
@@ -720,6 +758,7 @@ class MainActivity : ComponentActivity() {
         held = false
         shownInfo = null
         screen.reticle.tint(Palette.INK)
+        screen.reticle.stopCount()
         updateStatus()
         testing = true
         engine.cancelled = false
@@ -732,8 +771,7 @@ class MainActivity : ComponentActivity() {
                 Log.e(TAG, "speed test failed", t)
                 "The test failed: ${t.message}"
             }
-            identifier?.reset()
-            steady.reset()
+            restart()
             runOnUiThread {
                 testing = false
                 enableButtons(true)

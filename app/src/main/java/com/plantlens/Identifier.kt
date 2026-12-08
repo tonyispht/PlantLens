@@ -74,11 +74,17 @@ class Identifier(labelLines: List<String>, private val index: ByteArray) {
 
     fun reset() { smooth = null }
 
+    /** True when the last live reading was of something clearly different from the one before. */
+    var changed = false
+        private set
+
     /** Blend with recent frames; start over when the camera is clearly looking at something else. */
     fun identify(embedding: FloatArray): Result {
         val v = normalize(embedding.copyOf())
         val prev = smooth
-        if (prev != null && dot(prev, v) > 0.80f) {
+        val same = prev != null && dot(prev, v) > 0.80f
+        changed = prev != null && !same
+        if (prev != null && same) {
             for (i in v.indices) v[i] = 0.4f * v[i] + 0.6f * prev[i]
             normalize(v)
         }
@@ -291,7 +297,8 @@ class Steady {
         return if (enough) accept(r, now) else null
     }
 
-    private fun accept(r: Result, now: Long): Result { shown = r; shownAt = now; return r }
+    /** Puts a reading up straight away, as the starting point for later changes. */
+    fun accept(r: Result, now: Long): Result { shown = r; shownAt = now; return r }
 
     private fun key(r: Result) = "${r.level}:${r.name}"
 
@@ -304,3 +311,46 @@ class Steady {
 
     private companion object { const val MIN_SHOW_MS = 2500L }
 }
+
+/**
+ * A new plant has to stay in view for [LOOK_MS] before it is named, so the answer rests on several
+ * readings and the user can see how long to hold still.
+ */
+class Countdown {
+    enum class Phase { IDLE, STARTED, COUNTING, FINISHED, SETTLED }
+
+    private var until = 0L
+    private var settled: String? = null     // the answer given for the plant now in view
+    private var blank = 0
+
+    fun reset() { until = 0; settled = null; blank = 0 }
+
+    fun remaining(now: Long) = (until - now).coerceAtLeast(0)
+
+    fun offer(r: Result, changed: Boolean, now: Long): Phase {
+        if (r.level == Level.NO_PLANT) {
+            // One bad frame is forgiven; two in a row mean the plant has gone.
+            if (++blank >= 2) { until = 0; settled = null }
+            return if (until > 0) Phase.COUNTING else Phase.IDLE
+        }
+        blank = 0
+        val answer = "${r.level}:${r.name}"
+        val moved = changed && (until > 0 || answer != settled)
+        if (moved || (until == 0L && settled == null)) {
+            until = now + LOOK_MS
+            settled = null
+            return Phase.STARTED
+        }
+        if (until == 0L) return Phase.SETTLED
+        if (now < until) return Phase.COUNTING
+        until = 0
+        settled = answer
+        return Phase.FINISHED
+    }
+
+    companion object { const val LOOK_MS = 3000L }
+}
+
+/** The card while the countdown runs. A warning does not wait for it. */
+fun lookingCard(warning: String?) = CardInfo("LOOKING", Tone.NONE, null, "Hold it there", "",
+    "Keep the plant in the square until the count ends.", emptyList(), warning)

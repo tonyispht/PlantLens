@@ -1,6 +1,6 @@
 # PlantLens
 
-An Android app that identifies plants and trees through the camera, with a live overlay. Everything runs on the phone. It has no internet permission.
+An Android app that identifies plants and trees through the camera, with a live overlay. Identification runs entirely on the phone. The internet is used only when you tap **Check for updates**.
 
 ## Install
 
@@ -16,6 +16,8 @@ Open the file and allow your browser to install apps when Android asks.
 - Warns about a list of dangerous plants. **The list is not complete. No warning does not mean safe.**
 - Identifies photos from your gallery
 - Keeps a journal of finds with a map
+- Counts down while you hold on a new plant, then names it
+- Updates itself from this repository when you ask it to (settings, the ⚙ at the top)
 
 **Never eat or touch a plant because an app named it.**
 
