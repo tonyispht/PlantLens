@@ -50,6 +50,7 @@ class ScreenTest {
         val s = Screen(c, camera)
         s.insets(c.dp(36), c.dp(24))
         s.card.show(info)
+        s.card.hold(if (state.startsWith("Held")) ResultCard.Hold.HELD else if (info.tone != Tone.NONE) ResultCard.Hold.OFFER else ResultCard.Hold.NONE)
         s.reticle.tint(Palette.of(info.tone))
         s.status.text = state
         if (count > 0) s.reticle.count(count, Countdown.LOOK_MS)

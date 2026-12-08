@@ -159,8 +159,9 @@ class MainActivity : ComponentActivity() {
         }
         screen.journal.setOnClickListener { openJournal() }
         screen.card.setOnClickListener {
-            if (testing || partCount > 0 || (!held && shownInfo == null)) return@setOnClickListener
+            if (testing || partCount > 0 || (!held && !holdable(shownInfo))) return@setOnClickListener
             held = !held
+            screen.card.hold(if (held) ResultCard.Hold.HELD else ResultCard.Hold.OFFER)
             updateStatus()
         }
         screen.status.setOnClickListener { showSettings() }
@@ -225,8 +226,13 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(send, "Share PlantLens"))
     }
 
-    private fun message(title: String, detail: String) =
+    private fun message(title: String, detail: String) {
+        screen.card.hold(ResultCard.Hold.NONE)
         screen.card.show(CardInfo("PLANTLENS", Tone.NONE, null, title, "", detail, emptyList()))
+    }
+
+    /** Only a named plant is worth keeping on screen. */
+    private fun holdable(info: CardInfo?) = info != null && info.tone != Tone.NONE
 
     private fun enableButtons(on: Boolean) {
         screen.shutter.isEnabled = on
@@ -404,6 +410,7 @@ class MainActivity : ComponentActivity() {
         shownInfo = info
         shownSci = sci
         screen.card.show(info)
+        screen.card.hold(if (holdable(info) && partCount == 0) ResultCard.Hold.OFFER else ResultCard.Hold.NONE)
         screen.reticle.tint(
             if (info.hazard != null) Palette.DANGER else if (info.tone == Tone.NONE) Palette.INK else Palette.of(info.tone)
         )

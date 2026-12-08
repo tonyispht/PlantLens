@@ -72,6 +72,18 @@ class ResultCard(context: Context) : LinearLayout(context) {
     private val warning = context.label(13f, Palette.SOLID, true).apply { maxLines = 2 }
     private val others = LinearLayout(context).apply { orientation = VERTICAL }
     val footer = context.label(11f, Palette.MUTED).apply { maxLines = 2; visibility = GONE }
+    private val tip = context.label(12f, Palette.MUTED, true).apply { gravity = Gravity.CENTER; visibility = GONE }
+
+    /** Whether the card can be tapped to stay put, already is staying put, or neither. */
+    enum class Hold { NONE, OFFER, HELD }
+
+    fun hold(state: Hold) {
+        tip.visibility = if (state == Hold.NONE) GONE else VISIBLE
+        tip.text = if (state == Hold.HELD) "\uD83D\uDCCC  Staying on screen · tap to go live" else "Tap this card to keep it on screen"
+        val color = if (state == Hold.HELD) Palette.SUN else Palette.MUTED
+        tip.setTextColor(color)
+        tip.background = rounded(0, context.dp(12).toFloat(), if (state == Hold.HELD) color else Palette.LINE, context.dp(1))
+    }
 
     init {
         orientation = VERTICAL
@@ -90,7 +102,9 @@ class ResultCard(context: Context) : LinearLayout(context) {
         row(subtitle, 3)
         row(detail, 6)
         row(bar, 10, height = context.dp(5))
-        row(others, 8)
+        // The list takes whatever room is left, so the tip below it is never pushed off the card.
+        addView(others, LayoutParams(-1, 0, 1f).apply { topMargin = context.dp(8) })
+        addView(tip, LayoutParams(-1, context.dp(28)).apply { topMargin = context.dp(4) })
         row(footer, 12)
     }
 
