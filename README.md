@@ -27,9 +27,10 @@ Open the file and allow your browser to install apps when Android asks.
 
 You need JDK 17+, the Android SDK (platform 35) and Gradle 8.14.
 
-The model is too large for git. Download `model.onnx` from the [latest release](https://github.com/tonyispht/PlantLens/releases/latest) into `app/src/main/assets/`, then:
+The model is too large for git. It is inside the APK, so download `PlantLens.apk` from the link above and copy it out, then build:
 
 ```
+unzip -j PlantLens.apk assets/model.onnx -d app/src/main/assets/
 echo "sdk.dir=/path/to/Android/sdk" > local.properties
 gradle assembleRelease
 ```
