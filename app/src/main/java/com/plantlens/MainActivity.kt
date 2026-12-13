@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var journalScreen: JournalScreen
     private lateinit var shareScreen: ShareScreen
     private lateinit var exploreScreen: ExploreScreen
+    private lateinit var compareScreen: CompareScreen
+    private lateinit var plantScreen: PlantScreen
     private lateinit var journal: Journal
     private lateinit var locator: Locator
     private lateinit var engine: Engine
@@ -77,6 +79,13 @@ class MainActivity : ComponentActivity() {
     private val countdown = Countdown()
     private var warnings = 0
     private val input = FloatArray(3 * INPUT * INPUT)
+    private var lastFlaw: Flaw? = null                  // worker thread only
+    private var pages: Pak? = null                      // set once while loading, then only read
+    private var photos: Pak? = null
+    private var guesses: List<Guess> = emptyList()      // behind the card now on screen; main thread
+    private var guessFlaw: Flaw? = null
+    private var pending: Update? = null
+    private val plantStack = ArrayList<Label>()         // pages opened from pages, for Back
     private val parts = ArrayList<Pair<FloatArray, Bitmap>>()   // several views of one plant
 
     @Volatile private var ready = false
@@ -96,6 +105,8 @@ class MainActivity : ComponentActivity() {
         val picture: Bitmap, var uri: Uri?, val info: CardInfo, val sci: String, val time: Long, val where: Pair<Double, Double>?,
         val live: Boolean = false,          // taken with the camera just now
         val plain: Bitmap? = null,          // the picture without the card, for sharing
+        val guesses: List<Guess> = emptyList(),
+        val flaw: Flaw? = null,             // why the picture was hard to read, if it was
         var raw: String? = null,
     )
     private var shown: Shown? = null
@@ -104,6 +115,8 @@ class MainActivity : ComponentActivity() {
 
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = when {
+            plantScreen.visibility == View.VISIBLE -> closePlant()
+            compareScreen.visibility == View.VISIBLE -> closeCompare()
             shareScreen.visibility == View.VISIBLE -> closeShare()
             review.visibility == View.VISIBLE -> closeReview()
             exploreScreen.visibility == View.VISIBLE -> closeExplore()
@@ -146,8 +159,10 @@ class MainActivity : ComponentActivity() {
         journalScreen = JournalScreen(this) { outlines }.apply { visibility = View.GONE }
         shareScreen = ShareScreen(this).apply { visibility = View.GONE }
         exploreScreen = ExploreScreen(this).apply { visibility = View.GONE }
+        compareScreen = CompareScreen(this).apply { visibility = View.GONE }
+        plantScreen = PlantScreen(this).apply { visibility = View.GONE }
         val root = FrameLayout(this)
-        for (v in listOf(screen, journalScreen, exploreScreen, review, shareScreen)) root.addView(v, FrameLayout.LayoutParams(-1, -1))
+        for (v in listOf(screen, journalScreen, exploreScreen, review, compareScreen, plantScreen, shareScreen)) root.addView(v, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -156,6 +171,8 @@ class MainActivity : ComponentActivity() {
             journalScreen.setPadding(0, bars.top, 0, bars.bottom)
             exploreScreen.setPadding(0, bars.top, 0, bars.bottom)
             shareScreen.setPadding(dp(24), bars.top, dp(24), bars.bottom)
+            compareScreen.setPadding(0, bars.top, 0, bars.bottom)
+            plantScreen.setPadding(0, bars.top, 0, bars.bottom)
             insets
         }
         // Back from the camera closes the app for real instead of leaving it waiting behind others.
@@ -177,6 +194,16 @@ class MainActivity : ComponentActivity() {
         }
         screen.journal.setOnClickListener { openJournal() }
         screen.explore.setOnClickListener { openExplore() }
+        screen.compare.setOnClickListener { shownInfo?.let { openCompare(guesses, it, guessFlaw) } }
+        compareScreen.close.setOnClickListener { closeCompare() }
+        compareScreen.onOpen = { openPlant(it) }
+        plantScreen.close.setOnClickListener { closePlant() }
+        plantScreen.onOpen = { openPlant(it) }
+        plantScreen.onMorePhotos = { fetchPhotos(it) }
+        exploreScreen.onOpen = { openPlant(it) }
+        screen.update.setOnClickListener { pending?.let { updates.offer(it) } }
+        review.details.setOnClickListener { detailsFromReview() }
+        review.retake.setOnClickListener { deleteOrDiscard(); if (journalScreen.visibility == View.VISIBLE) closeJournal() }
         exploreScreen.close.setOnClickListener { closeExplore() }
         screen.card.setOnClickListener {
             if (testing || partCount > 0 || (!held && !holdable(shownInfo))) return@setOnClickListener
@@ -210,7 +237,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() { super.onResume(); locator.start(); updates.resumed() }
+    override fun onResume() {
+        super.onResume()
+        locator.start()
+        updates.resumed()
+        updates.quietCheck { found ->
+            pending = found
+            screen.update.text = "Version ${found.version} is ready  ·  tap to update"
+            screen.update.visibility = View.VISIBLE
+        }
+    }
 
     override fun onPause() { super.onPause(); locator.stop() }
 
@@ -247,6 +283,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun message(title: String, detail: String) {
+        screen.compare.visibility = View.GONE
+        screen.tip.visibility = View.GONE
         screen.card.hold(ResultCard.Hold.NONE)
         screen.card.show(CardInfo("PLANTLENS", Tone.NONE, null, title, "", detail, emptyList()))
     }
@@ -280,6 +318,8 @@ class MainActivity : ComponentActivity() {
             val index = assets.open("index.bin").use { it.readBytes() }
             identifier = Identifier(labels, index)
             regions = Regions(assets.open("geo.bin").use { it.readBytes() })
+            pages = openPak("pages.pak")
+            photos = openPak("photos.pak")
             ready = true
             runOnUiThread {
                 applyRegion()
@@ -290,6 +330,20 @@ class MainActivity : ComponentActivity() {
             Log.e(TAG, "load failed", t)
             runOnUiThread { message("Could not load the model", t.toString()) }
         }
+    }
+
+    /** Reads single records straight out of the APK, so the plant pages take no memory until opened. */
+    private fun openPak(name: String): Pak? = try {
+        val fd = assets.openFd(name)
+        val channel = fd.createInputStream().channel
+        Pak { offset, length ->
+            val b = java.nio.ByteBuffer.allocate(length)
+            while (b.hasRemaining()) if (channel.read(b, fd.startOffset + offset + b.position()) < 0) break
+            b.array()
+        }
+    } catch (e: java.io.IOException) {
+        Log.e(TAG, "no $name", e)
+        null
     }
 
     private fun month(time: Long = System.currentTimeMillis()) =
@@ -378,7 +432,12 @@ class MainActivity : ComponentActivity() {
             if (!ready || held || capturing || covered || testing || partCount > 0 || screen.reticle.square.isEmpty) return
             try {
                 val start = SystemClock.elapsedRealtime()
-                val reading = id.identify(embed(underReticle(it.toBitmap(), it)))
+                val square = underReticle(it.toBitmap(), it)
+                val found = flawOf(square)
+                // One shaky frame is normal; say something only when it happens twice running.
+                val tip = found?.takeIf { f -> f == lastFlaw }
+                lastFlaw = found
+                val reading = id.identify(embed(square))
                 val phase = countdown.offer(reading, id.changed, start)
                 var info: Pair<CardInfo, String>? = null
                 when (phase) {
@@ -400,7 +459,11 @@ class MainActivity : ComponentActivity() {
                 val counting = phase == Countdown.Phase.STARTED || phase == Countdown.Phase.COUNTING
                 runOnUiThread {
                     if (!held && !capturing && !covered && !testing && partCount == 0) {
-                        info?.let { i -> display(i.first, i.second) }
+                        // The candidates behind "Compare" change only when the card does.
+                        info?.let { i -> display(i.first, i.second); guesses = reading.top }
+                        guessFlaw = tip
+                        screen.tip.text = tip?.tip ?: ""
+                        screen.tip.visibility = if (tip == null) View.GONE else View.VISIBLE
                         // The card cannot be held or printed until the count is over.
                         if (counting) { shownInfo = null; screen.reticle.count(left, Countdown.LOOK_MS) }
                         else screen.reticle.stopCount()
@@ -416,8 +479,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun flawOf(square: Bitmap): Flaw? {
+        val pixels = IntArray(square.width * square.height)
+        square.getPixels(pixels, 0, square.width, 0, 0, square.width, square.height)
+        return flaw(pixels, square.width)
+    }
+
     /** Forget what was in view, so the next plant is counted afresh. Worker thread. */
     private fun restart() {
+        lastFlaw = null
         identifier?.reset()
         steady.reset()
         countdown.reset()
@@ -432,6 +502,8 @@ class MainActivity : ComponentActivity() {
         shownSci = sci
         screen.card.show(info)
         screen.card.hold(if (holdable(info) && partCount == 0) ResultCard.Hold.OFFER else ResultCard.Hold.NONE)
+        val plant = info.chip != "NO PLANT" && info.chip != "NOT A PLANT" && info.chip != "LOOKING"
+        screen.compare.visibility = if (plant) View.VISIBLE else View.GONE
         screen.reticle.tint(
             if (info.hazard != null) Palette.DANGER else if (info.tone == Tone.NONE) Palette.INK else Palette.of(info.tone)
         )
@@ -447,6 +519,8 @@ class MainActivity : ComponentActivity() {
         capturing = true
         screen.reticle.stopCount()
         val kept = if (held && partCount == 0 && !addOnly) shownInfo?.let { it to shownSci } else null
+        val keptGuesses = guesses
+        screen.tip.visibility = View.GONE
         val where = locator.position
         enableButtons(false)
         screen.status.text = "Taking photo"
@@ -469,11 +543,13 @@ class MainActivity : ComponentActivity() {
                             runOnUiThread {
                                 partCount = count
                                 held = false
+                                guesses = r.top
+                                guessFlaw = null
                                 display(card(r), sciOf(r))
                                 finishedCapture()
                             }
                         }
-                        kept != null -> runOnUiThread { finishPhoto(photo, photo, kept.first, kept.second, where, 1) }
+                        kept != null -> runOnUiThread { finishPhoto(photo, photo, kept.first, kept.second, where, 1, keptGuesses, null) }
                         else -> {
                             // The still is identified on its own, so the printed details match the picture.
                             val embedding = embed(square)
@@ -481,7 +557,8 @@ class MainActivity : ComponentActivity() {
                             val r = if (parts.isEmpty()) id.identifyOnce(embedding)
                             else id.identifyTogether(parts.map { it.first } + embedding)
                             val picture = if (parts.isEmpty()) photo else withInsets(photo, parts.map { it.second })
-                            runOnUiThread { finishPhoto(picture, photo, card(r), sciOf(r), where, views) }
+                            val trouble = retakeReason(square, r)
+                            runOnUiThread { finishPhoto(picture, photo, card(r), sciOf(r), where, views, r.top, trouble) }
                         }
                     }
                 } catch (t: Throwable) {
@@ -526,10 +603,20 @@ class MainActivity : ComponentActivity() {
         return composePhoto(this, photo, info, footer)
     }
 
-    private fun finishPhoto(photo: Bitmap, plain: Bitmap, info: CardInfo, sci: String, where: Pair<Double, Double>?, views: Int) {
+    /** A retake is only worth suggesting when the answer is shaky, or the picture is plainly poor. */
+    private fun retakeReason(square: Bitmap, r: Result): Flaw? {
+        val found = flawOf(square) ?: return null
+        return found.takeIf { found != Flaw.SMALL || r.level != Level.SPECIES || r.prob < 0.8f }
+    }
+
+    private fun finishPhoto(
+        photo: Bitmap, plain: Bitmap, info: CardInfo, sci: String, where: Pair<Double, Double>?, views: Int,
+        top: List<Guess>, trouble: Flaw?,
+    ) {
         try {
             val time = System.currentTimeMillis()
-            val find = Shown(compose(photo, info, time, views), null, info, sci, time, where, live = true, plain = plain)
+            val find = Shown(compose(photo, info, time, views), null, info, sci, time, where, live = true, plain = plain,
+                guesses = top, flaw = trouble)
             worker.execute { parts.clear(); restart() }
             if (partCount > 0) { partCount = 0; shownInfo = null }
             keep(find) { finishedCapture(); openReview(find) }
@@ -618,9 +705,11 @@ class MainActivity : ComponentActivity() {
                 id.local = localFor(where, month(taken))
                 val r = try { id.identifyOnce(embed(square)) } finally { id.local = usual }
                 val info = card(r)
+                val trouble = retakeReason(square, r)
                 runOnUiThread {
                     try {
-                        val find = Shown(compose(photo, info, taken, 1), null, info, sciOf(r), taken, where, plain = photo)
+                        val find = Shown(compose(photo, info, taken, 1), null, info, sciOf(r), taken, where, plain = photo,
+                            guesses = r.top, flaw = trouble)
                         finishedCapture()
                         openReview(find)
                     } catch (t: Throwable) {
@@ -674,6 +763,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openExplore() {
         screen.reticle.stopCount()
+        exploreScreen.select(ExploreScreen.Tab.NEARBY)
         exploreScreen.visibility = View.VISIBLE
         covered = true
         back.isEnabled = true
@@ -705,7 +795,7 @@ class MainActivity : ComponentActivity() {
     private fun around(): List<Label> {
         val id = identifier ?: return emptyList()
         val (lat, lng) = locator.position ?: return emptyList()
-        return regions?.nearby(lat, lng, month())?.take(40)?.map { id.label(it) } ?: emptyList()
+        return regions?.nearby(lat, lng, month())?.take(NEARBY)?.map { id.label(it) } ?: emptyList()
     }
 
     private fun missionDays(): Set<Long> =
@@ -741,7 +831,10 @@ class MainActivity : ComponentActivity() {
                 (HAZARDS[l.sci] ?: HAZARDS[l.genus])?.let { "\u26A0 ${it.banner}" },
                 (PET_HAZARDS[l.sci] ?: PET_HAZARDS[l.genus])?.let { "\uD83D\uDC3E ${it.banner}" },
             )
-            return Spot(l.title, l.sci, origin, alerts.joinToString("   ").ifEmpty { null }, done)
+            val bloom = try { pages?.let { readPage(it, id!!.indexOf(l)) }?.bloom } catch (e: Exception) { null }
+            val blooming = now in bloomMonths(bloom)
+            return Spot(l.title, l.sci, listOf(origin, if (blooming) "in bloom" else "").filter { it.isNotEmpty() }.joinToString("  ·  "),
+                alerts.joinToString("   ").ifEmpty { null }, done, picture(l, 3), blooming, l.genus in TREES, l)
         }
         val todays = missions().map { spot(it, missionDone(it.sci, journal.entries, today(), zone)) }
         val days = missionDays()
@@ -795,6 +888,8 @@ class MainActivity : ComponentActivity() {
         screen.reticle.stopCount()
         shown = find
         review.show(find.picture, find.uri != null)
+        review.advise(find.flaw)
+        review.details.visibility = if (find.guesses.isEmpty() && identifier?.find(find.sci) == null) View.GONE else View.VISIBLE
         review.visibility = View.VISIBLE
         covered = true
         back.isEnabled = true
@@ -804,7 +899,114 @@ class MainActivity : ComponentActivity() {
         review.visibility = View.GONE
         shown = null
         if (journalScreen.visibility == View.VISIBLE) journalScreen.show(journal.entries, locator.position)
-        else uncovered()
+        else closedOverlay()
+    }
+
+    /** The first reference photo of a plant, shrunk for lists. */
+    private fun picture(label: Label?, small: Int = 1): Bitmap? {
+        val i = label?.let { identifier?.indexOf(it) } ?: return null
+        val first = photos?.let { readPhotos(it, i).firstOrNull() } ?: return null
+        return BitmapFactory.decodeByteArray(first.jpeg, 0, first.jpeg.size, BitmapFactory.Options().apply { inSampleSize = small })
+    }
+
+    private fun warned(twins: List<Twin>): List<Warned> {
+        val id = identifier ?: return emptyList()
+        return twins.take(4).map { t ->
+            // Show the twin by its first listed species that the app has a photo of.
+            val others = t.other.names.flatMap { name -> if (' ' in name) listOfNotNull(id.find(name)) else id.inGenus(name, 40) }
+            val pictured = others.firstOrNull { l -> photos?.has(id.indexOf(l)) == true } ?: others.firstOrNull()
+            Warned(t, picture(pictured, 2), pictured)
+        }
+    }
+
+    private fun openCompare(top: List<Guess>, info: CardInfo, trouble: Flaw?) {
+        if (top.isEmpty()) return
+        screen.reticle.stopCount()
+        val verdict = when (info.tone) {
+            Tone.GOOD -> "Confident match. Still check it against the features below."
+            Tone.FAIR -> "Likely, not certain. Compare before you rely on it."
+            else -> "Not sure. Compare the candidates, or retake a leaf, flower or fruit up close."
+        }
+        compareScreen.show(CompareData(verdict, info.tone, trouble,
+            top.map { Candidate(it.label, (it.prob * 100).toInt(), picture(it.label, 2)) },
+            warned(lookAlikes(top.filterIndexed { i, g -> i == 0 || g.prob >= 0.08f }.map { it.label.sci }))))
+        compareScreen.visibility = View.VISIBLE
+        covered = true
+        back.isEnabled = true
+    }
+
+    private fun closeCompare() {
+        compareScreen.visibility = View.GONE
+        closedOverlay()
+    }
+
+    private fun openPlant(label: Label) {
+        screen.reticle.stopCount()
+        if (plantScreen.visibility != View.VISIBLE) plantStack.clear()
+        if (plantStack.lastOrNull()?.sci != label.sci) plantStack.add(label)
+        showPlant(label)
+        plantScreen.visibility = View.VISIBLE
+        covered = true
+        back.isEnabled = true
+    }
+
+    private fun closePlant() {
+        plantStack.removeLastOrNull()
+        val previous = plantStack.lastOrNull()
+        if (previous != null) showPlant(previous)
+        else { plantScreen.visibility = View.GONE; closedOverlay() }
+    }
+
+    /** Back to whatever is underneath; the camera only carries on if nothing else is open. */
+    private fun closedOverlay() {
+        val open = listOf(compareScreen, review, journalScreen, exploreScreen).any { it.visibility == View.VISIBLE }
+        if (!open) uncovered()
+    }
+
+    private fun showPlant(label: Label, online: List<Pair<Bitmap, String>> = emptyList(), status: String? = null) {
+        val id = identifier ?: return
+        val i = id.indexOf(label)
+        val page = try { pages?.let { readPage(it, i) } } catch (e: Exception) { Log.e(TAG, "bad page", e); null }
+        val built = photos?.let { pak -> readPhotos(pak, i).mapNotNull { p ->
+            BitmapFactory.decodeByteArray(p.jpeg, 0, p.jpeg.size)?.let { it to p.credit } } } ?: emptyList()
+        val origin = originAt(i, label, localFor(locator.position, month()))
+        plantScreen.show(PlantData(label, page, built.ifEmpty { online }, origin,
+            warned(lookAlikes(listOf(label.sci))), month(), status))
+    }
+
+    private fun originAt(i: Int, label: Label, local: Local?) = when (local?.status?.get(i)?.toInt()) {
+        1 -> Origin.NATIVE
+        2 -> if (label.sci in INVASIVE) Origin.INVASIVE else Origin.INTRODUCED
+        else -> Origin.UNKNOWN
+    }
+
+    /** Only on request: photos for a plant that has none built in. */
+    private fun fetchPhotos(label: Label) {
+        showPlant(label, status = "Fetching photos…")
+        Thread {
+            val got = runCatching {
+                OnlinePhotos.find(label.sci).mapNotNull { (url, credit) ->
+                    val bytes = OnlinePhotos.get(url)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { it to credit }
+                }
+            }
+            runOnUiThread {
+                if (isDestroyed || plantScreen.visibility != View.VISIBLE || plantScreen.shownSci != label.sci) return@runOnUiThread
+                val pictures = got.getOrNull().orEmpty()
+                val status = when {
+                    got.isFailure -> "Could not fetch photos. Are you online?"
+                    pictures.isEmpty() -> "No openly licensed photos were found."
+                    else -> null
+                }
+                showPlant(label, pictures, status)
+            }
+        }.start()
+    }
+
+    private fun detailsFromReview() {
+        val find = shown ?: return
+        if (find.guesses.isNotEmpty()) openCompare(find.guesses, find.info, find.flaw)
+        else identifier?.find(find.sci)?.let { openPlant(it) }
     }
 
     private fun uncovered() {
@@ -901,6 +1103,7 @@ class MainActivity : ComponentActivity() {
             "Run speed test (about a minute)",
             "Check for updates (needs internet)",
             "\u2615 Buy me a coffee (opens your browser)",
+            if (updates.automatic) "Stop checking for updates on open" else "Check for updates when the app opens",
         )
         AlertDialog.Builder(this)
             .setTitle("$place\nRunning on: ${engine.backend.name}\nVersion ${packageManager.getPackageInfo(packageName, 0).versionName}")
@@ -914,7 +1117,8 @@ class MainActivity : ComponentActivity() {
                     }
                     applyRegion()
                     updateStatus()
-                } else if (which == 1) speedTest() else if (which == 2) updates.check() else support()
+                } else if (which == 1) speedTest() else if (which == 2) updates.check() else if (which == 3) support()
+                else updates.automatic = !updates.automatic
             }
             .show()
     }
@@ -975,6 +1179,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val TAG = "PlantLens"
         const val MAX_PARTS = 4
+        const val NEARBY = 60
         const val SUPPORT_URL = "https://buymeacoffee.com/Tonyispht"
         const val DOWNLOAD_URL = "https://github.com/tonyispht/PlantLens/releases/latest/download/PlantLens.apk"
         var screens = 0    // live screens, main thread only

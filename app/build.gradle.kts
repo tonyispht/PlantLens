@@ -9,12 +9,12 @@ android {
         applicationId = "com.plantlens"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.5"
+        versionCode = 8
+        versionName = "0.6"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug"); isMinifyEnabled = false } }
-    androidResources { noCompress += listOf("onnx") }
+    androidResources { noCompress += listOf("onnx", "pak") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     lint { checkReleaseBuilds = false }

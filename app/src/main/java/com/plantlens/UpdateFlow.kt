@@ -24,6 +24,30 @@ class UpdateFlow(private val activity: Activity) {
     private val installed: String
         get() = activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "0"
 
+    private val prefs get() = activity.getSharedPreferences("updates", android.content.Context.MODE_PRIVATE)
+
+    /** Whether to look for a new version when the app opens. */
+    var automatic: Boolean
+        get() = prefs.getBoolean("auto", true)
+        set(v) { prefs.edit().putBoolean("auto", v).apply() }
+
+    /**
+     * Looks quietly, at most every few hours, and calls [found] if there is something newer. Failures
+     * (no signal, out in the woods) say nothing.
+     */
+    fun quietCheck(now: Long = System.currentTimeMillis(), found: (Update) -> Unit) {
+        if (!automatic) return
+        // A version already known to be waiting keeps being offered, even off line.
+        val known = prefs.getString("waiting", null)?.let { runCatching { Updater.parse(it) }.getOrNull() }
+        if (known != null && Updater.newer(known.version, installed)) found(known)
+        if (now - prefs.getLong("checked", 0) in 0 until QUIET_GAP) return
+        Thread {
+            val update = runCatching { Updater.latest() }.getOrNull() ?: return@Thread
+            prefs.edit().putLong("checked", now).putString("waiting", Updater.describe(update)).apply()
+            if (Updater.newer(update.version, installed)) onScreen { found(update) }
+        }.start()
+    }
+
     /** Throws away downloads that have already been installed. */
     fun tidy() {
         folder.listFiles()?.forEach {
@@ -52,11 +76,12 @@ class UpdateFlow(private val activity: Activity) {
         }.start()
     }
 
-    private fun offer(update: Update) = show(
+    fun offer(update: Update) = show(
         AlertDialog.Builder(activity)
             .setTitle("Version ${update.version} is available")
             .setMessage("You have $installed. The download is ${update.size / 1_000_000} MB, so use Wi-Fi " +
-                "and keep PlantLens open until it finishes.")
+                "and keep PlantLens open until it finishes. Your journal is kept." +
+                if (update.notes.isEmpty()) "" else "\n\nWhat's new:\n${update.notes}")
             .setPositiveButton("Download") { _, _ -> download(update) }
             .setNegativeButton("Later", null),
     )
@@ -164,4 +189,6 @@ class UpdateFlow(private val activity: Activity) {
     private fun onScreen(block: () -> Unit) = activity.runOnUiThread {
         if (!activity.isFinishing && !activity.isDestroyed) block()
     }
+
+    private companion object { const val QUIET_GAP = 6 * 60 * 60 * 1000L }
 }

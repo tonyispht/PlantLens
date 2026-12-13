@@ -4,6 +4,7 @@ build/
 local.properties
 *.apk
 *.onnx
+*.pak
 *.keystore
 *.jks
 app/src/test/resources/scene.jpg

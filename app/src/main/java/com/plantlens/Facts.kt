@@ -15,7 +15,7 @@ val HAZARDS: Map<String, Danger> = buildMap {
     list(
         "Cicuta, Conium maculatum, Atropa bella-donna, Taxus, Nerium oleander, Aconitum, Digitalis, Datura, " +
         "Brugmansia, Ricinus communis, Abrus precatorius, Veratrum, Colchicum, Toxicoscordion, Convallaria, " +
-        "Hippomane mancinella"
+        "Hippomane mancinella, Oenanthe crocata"
     ).forEach { put(it, Danger.DEADLY) }
     list(
         "Toxicodendron, Heracleum mantegazzianum, Heracleum maximum, Heracleum sphondylium, Pastinaca sativa, " +
@@ -25,7 +25,7 @@ val HAZARDS: Map<String, Danger> = buildMap {
         "Phytolacca americana, Actaea, Solanum dulcamara, Solanum nigrum, Solanum carolinense, Podophyllum peltatum, " +
         "Rhododendron, Kalmia, Aesculus, Lantana camara, Melia azedarach, Prunus serotina, Ageratina altissima, " +
         "Asclepias, Apocynum, Arisaema, Dieffenbachia, Narcissus, Delphinium, Helleborus, Wisteria, Ligustrum, " +
-        "Ilex, Euonymus, Cycas revoluta, Lilium, Hemerocallis, Monstera, Philodendron, Epipremnum aureum, Spathiphyllum"
+        "Ilex, Euonymus, Menispermum canadense, Cycas revoluta, Lilium, Hemerocallis, Monstera, Philodendron, Epipremnum aureum, Spathiphyllum"
     ).forEach { put(it, Danger.TOXIC) }
 }
 

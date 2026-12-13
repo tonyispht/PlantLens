@@ -2,7 +2,9 @@ PlantLens includes or is built from:
 - BioCLIP 2 vision model and species name embeddings (Imageomics Institute), MIT License
 - ONNX Runtime (Microsoft), MIT License
 - AndroidX / CameraX, Apache License 2.0
-- Species names and regional observation counts from iNaturalist (inaturalist.org)
+- Species names, regional observation counts and flowering months from iNaturalist (inaturalist.org)
+- Plant page text from English Wikipedia (en.wikipedia.org), shortened and reformatted, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Each page names its article; authors are listed in that article's history.
+- Reference photos by iNaturalist observers, CC0, CC BY 4.0 or CC BY-SA 4.0, cropped and resized; each is credited where it is shown
 - Map outlines from Natural Earth (public domain) via world-atlas and US Census via us-atlas (ISC)
 
 BioCLIP 2 and ONNX Runtime MIT notices:

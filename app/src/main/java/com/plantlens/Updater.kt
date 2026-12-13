@@ -8,9 +8,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/* The only part of the app that uses the network, and only when the user asks for an update. */
+/* Looking for and fetching updates. Nothing about you or your plants is ever sent. */
 
-class Update(val version: String, val url: String, val size: Long, val sha256: String?)
+class Update(val version: String, val url: String, val size: Long, val sha256: String?, val notes: String = "")
 
 object Updater {
     const val LATEST = "https://api.github.com/repos/tonyispht/PlantLens/releases/latest"
@@ -38,10 +38,16 @@ object Updater {
             return Update(
                 release.getString("tag_name").removePrefix("v"), url, a.getLong("size"),
                 if (digest.startsWith("sha256:")) digest.removePrefix("sha256:") else null,
+                if (release.isNull("body")) "" else release.optString("body").replace("\r", "").trim().take(600),
             )
         }
         return null
     }
+
+    /** The same shape [parse] reads, to remember a release that is waiting. */
+    fun describe(u: Update): String = JSONObject().put("tag_name", "v${u.version}").put("body", u.notes).put("assets",
+        org.json.JSONArray().put(JSONObject().put("name", ASSET).put("size", u.size).put("browser_download_url", u.url)
+            .put("digest", u.sha256?.let { "sha256:$it" } ?: ""))).toString()
 
     fun latest(): Update {
         val c = open(LATEST)

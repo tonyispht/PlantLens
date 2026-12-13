@@ -71,6 +71,10 @@ class Identifier(labelLines: List<String>, private val index: ByteArray) {
     val plantCount = labels.count { it.kind == 1 }
     private val bySci = labels.filter { it.kind == 1 }.associateBy { it.sci }
     fun label(i: Int): Label = labels[i]
+    private val indexes by lazy { HashMap<String, Int>().also { m -> labels.forEachIndexed { i, l -> if (l.kind == 1) m[l.sci] = i } } }
+    fun indexOf(l: Label): Int = indexes[l.sci] ?: -1
+    private val genera by lazy { labels.filter { it.kind == 1 }.groupBy { it.genus } }
+    fun inGenus(genus: String, most: Int): List<Label> = genera[genus].orEmpty().take(most)
     fun find(sci: String): Label? = bySci[sci]
     val plants = BooleanArray(labels.size) { labels[it].kind == 1 }
 
@@ -222,6 +226,7 @@ class CardInfo(
     val chip: String, val tone: Tone, val percent: Int?, val title: String,
     val subtitle: String, val detail: String, val others: List<Alternative>,
     val hazard: String? = null, val origin: Origin = Origin.UNKNOWN, val pet: String? = null,
+    val twin: String? = null,
 )
 
 private fun pct(p: Float) = (p * 100).toInt()
@@ -236,8 +241,11 @@ fun petWarning(r: Result): String? = r.pet?.let { warning(r, it.fact.banner, it.
 fun card(r: Result): CardInfo {
     val c = plainCard(r)
     return CardInfo(c.chip, c.tone, c.percent, c.title, c.subtitle, c.detail, c.others,
-        humanWarning(r), r.origin, petWarning(r))
+        humanWarning(r), r.origin, petWarning(r), twinWarning(r))
 }
+
+/** The dangerous plant this one is mistaken for, whether or not the model thought of it. */
+fun twinWarning(r: Result): String? = lookAlikes(contenders(r)).firstOrNull { !it.seenIsDangerous }?.banner
 
 private fun plainCard(r: Result): CardInfo {
     fun alternatives(g: List<Guess>) =
@@ -257,8 +265,8 @@ private fun plainCard(r: Result): CardInfo {
             "Species not certain", "Family ${r.top[0].label.family}", alternatives(r.top))
         Level.FAMILY -> CardInfo("FAMILY ONLY", Tone.WEAK, pct(r.prob), r.name,
             "Species not certain", "Get closer to a leaf or flower.", alternatives(r.top))
-        Level.UNSURE -> CardInfo("NOT SURE", Tone.WEAK, null, "Not sure yet",
-            "", "Try a single leaf, flower or the bark.", alternatives(r.top))
+        Level.UNSURE -> CardInfo("NOT SURE", Tone.WEAK, null, "Not sure",
+            "", "Compare the guesses, or retake a single leaf or flower.", alternatives(r.top))
     }
 }
 

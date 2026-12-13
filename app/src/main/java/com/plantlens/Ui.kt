@@ -71,6 +71,7 @@ class ResultCard(context: Context) : LinearLayout(context) {
     private val origin = context.label(11f, Palette.INK, true).apply { letterSpacing = 0.06f }
     private val warning = context.label(13f, Palette.SOLID, true).apply { maxLines = 2 }
     private val pet = context.label(12f, Palette.SUN, true).apply { maxLines = 2 }
+    private val twin = context.label(12f, Palette.DANGER, true).apply { maxLines = 2 }
     private val others = LinearLayout(context).apply { orientation = VERTICAL }
     val footer = context.label(11f, Palette.MUTED).apply { maxLines = 2; visibility = GONE }
     private val tip = context.label(12f, Palette.MUTED, true).apply { gravity = Gravity.CENTER; visibility = GONE }
@@ -102,6 +103,9 @@ class ResultCard(context: Context) : LinearLayout(context) {
         pet.setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
         pet.background = rounded(0, context.dp(10).toFloat(), Palette.SUN, context.dp(1))
         row(pet, 6)
+        twin.setPadding(context.dp(10), context.dp(6), context.dp(10), context.dp(6))
+        twin.background = rounded(0, context.dp(10).toFloat(), Palette.DANGER, context.dp(1))
+        row(twin, 6)
         row(title, 8)
         row(subtitle, 3)
         row(detail, 6)
@@ -123,8 +127,11 @@ class ResultCard(context: Context) : LinearLayout(context) {
         warning.text = info.hazard?.let { "\u26A0  $it" } ?: ""
         pet.visibility = if (info.pet == null) GONE else VISIBLE
         pet.text = info.pet?.let { "\uD83D\uDC3E  $it" } ?: ""
+        twin.visibility = if (info.twin == null) GONE else VISIBLE
+        twin.text = info.twin?.let { "\u26A0  $it" } ?: ""
         // With two warnings the card is tight, so the less urgent lines give way.
-        detail.visibility = if (info.hazard != null && info.pet != null) GONE else VISIBLE
+        val warned = listOfNotNull(info.hazard, info.pet, info.twin).size
+        detail.visibility = if (warned >= 2) GONE else VISIBLE
         origin.visibility = if (info.origin == Origin.UNKNOWN) GONE else VISIBLE
         origin.text = when (info.origin) {
             Origin.NATIVE -> "NATIVE HERE"
@@ -136,13 +143,13 @@ class ResultCard(context: Context) : LinearLayout(context) {
         origin.setTextColor(originColor)
         origin.background = rounded(0, context.dp(20).toFloat(), originColor, context.dp(1))
         subtitle.text = info.subtitle
-        subtitle.visibility = if (info.subtitle.isEmpty()) GONE else VISIBLE
+        subtitle.visibility = if (info.subtitle.isEmpty() || warned >= 3) GONE else VISIBLE
         detail.text = info.detail
         bar.set((info.percent ?: 0) / 100f, accent)
         others.removeAllViews()
         if (info.others.isNotEmpty()) {
             val heading = if (info.tone == Tone.WEAK) "BEST GUESSES" else "ALSO POSSIBLE"
-            val room = (if (info.tone == Tone.GOOD || info.tone == Tone.FAIR) 2 else 3) - (if (info.hazard != null) 1 else 0) - (if (info.pet != null) 1 else 0)
+            val room = (if (info.tone == Tone.GOOD || info.tone == Tone.FAIR) 2 else 3) - warned
             if (room > 0) others.row(context.label(10f, Palette.MUTED, true).apply { text = heading; letterSpacing = 0.1f }, 2)
             for (a in info.others.take(room)) {
                 val line = LinearLayout(context).apply { orientation = HORIZONTAL }
@@ -293,6 +300,17 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
     val journal = pill("Journal")
     val explore = pill("Explore")
     val share = pill("Share")
+    val compare = pill("Compare & details  \u203A").apply { visibility = View.GONE }
+    val tip = context.label(13f, Palette.SOLID, true).apply {
+        gravity = Gravity.CENTER; visibility = View.GONE
+        background = rounded(Palette.SUN, context.dp(18).toFloat())
+        setPadding(context.dp(14), context.dp(9), context.dp(14), context.dp(9))
+    }
+    val update = context.label(13f, Palette.SOLID, true).apply {
+        gravity = Gravity.CENTER; visibility = View.GONE; isClickable = true
+        background = rounded(Palette.LEAF, context.dp(18).toFloat())
+        setPadding(context.dp(14), context.dp(9), context.dp(14), context.dp(9))
+    }
 
     private val top = LinearLayout(context)
     private val bottom = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -321,6 +339,7 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
         addView(top, LayoutParams(-1, context.dp(56), Gravity.TOP))
 
         val tools = LinearLayout(context)
+        explore.text = "Near me"
         for (b in listOf(addPart, gallery, journal, explore)) {
             b.textSize = 13f
             tools.addView(b, LinearLayout.LayoutParams(0, context.dp(40), 1f).apply { setMargins(context.dp(4), 0, context.dp(4), context.dp(8)) })
@@ -334,6 +353,9 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
         controls.addView(torch, LayoutParams(context.dp(72), context.dp(44), Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = context.dp(16) })
         bottom.addView(controls, LinearLayout.LayoutParams(-1, context.dp(CONTROLS)))
         addView(bottom, LayoutParams(-1, -2, Gravity.BOTTOM))
+        addView(tip, LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        addView(update, LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        addView(compare, LayoutParams(context.dp(210), context.dp(40), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         addView(flash, LayoutParams(-1, -1))
         insets(0, 0)
     }
@@ -343,6 +365,7 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
         insetBottom = bottomPx
         top.setPadding(context.dp(20), 0, context.dp(14), 0)
         (top.layoutParams as LayoutParams).topMargin = topPx
+        (update.layoutParams as LayoutParams).topMargin = topPx + context.dp(56)
         bottom.setPadding(context.dp(10), 0, context.dp(10), bottomPx)
         requestLayout()
     }
@@ -375,6 +398,10 @@ class Screen(context: Context, camera: View) : FrameLayout(context) {
         if (reticle.square.left != x || reticle.square.top != y || reticle.square.width() != side.toFloat()) {
             reticle.place(x, y, side.toFloat())
         }
+        // Both float inside the square: the photo tip near its top, the details button near its bottom.
+        // ...and below the update banner when that reaches down into the square.
+        tip.translationY = if (update.visibility == VISIBLE) maxOf(y + context.dp(14), (update.bottom + context.dp(6)).toFloat()) else y + context.dp(14)
+        compare.translationY = y + side - context.dp(52)
     }
 
     private companion object {
@@ -391,6 +418,13 @@ class Review(context: Context) : LinearLayout(context) {
     val delete = button("Delete", Palette.SURFACE, Palette.CLAY)
     val share = button("Share", Palette.SURFACE, Palette.INK)
     val done = button("Done", Palette.LEAF, Palette.SOLID)
+    val details = button("Compare & plant details  \u203A", Palette.SURFACE, Palette.LEAF)
+    val advice = context.label(13f, Palette.SOLID, true).apply {
+        gravity = Gravity.CENTER; maxLines = 3; visibility = GONE
+        background = rounded(Palette.SUN, context.dp(14).toFloat())
+        setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+    }
+    val retake = button("Retake", Palette.SUN, Palette.SOLID).apply { visibility = GONE }
 
     init {
         orientation = VERTICAL
@@ -398,6 +432,11 @@ class Review(context: Context) : LinearLayout(context) {
         isClickable = true   // keep taps away from the camera underneath
         row(saved, 12)
         addView(image, LayoutParams(-1, 0, 1f).apply { setMargins(context.dp(12), context.dp(12), context.dp(12), context.dp(12)) })
+        val tipRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(context.dp(12), 0, context.dp(12), context.dp(8)) }
+        tipRow.addView(advice, LayoutParams(0, -2, 1f))
+        tipRow.addView(retake, LayoutParams(context.dp(96), context.dp(44)).apply { marginStart = context.dp(8) })
+        row(tipRow)
+        addView(details, LayoutParams(-1, context.dp(46)).apply { setMargins(context.dp(18), 0, context.dp(18), context.dp(10)) })
         val buttons = LinearLayout(context).apply { orientation = HORIZONTAL }
         for (b in listOf(delete, share, done)) {
             buttons.addView(b, LayoutParams(0, context.dp(52), 1f).apply { setMargins(context.dp(6), 0, context.dp(6), context.dp(12)) })
@@ -413,6 +452,14 @@ class Review(context: Context) : LinearLayout(context) {
         share.text = if (stored) "Share" else "Save"
         share.isEnabled = true
         done.text = if (stored) "Done" else "Close"
+        advise(null)
+    }
+
+    /** Says why this picture may have been hard to read, with a way to try again. */
+    fun advise(flaw: Flaw?) {
+        advice.visibility = if (flaw == null) GONE else VISIBLE
+        retake.visibility = advice.visibility
+        advice.text = flaw?.let { "${it.why} ${it.tip.substringAfter('·').trim().replaceFirstChar(Char::uppercase)}." } ?: ""
     }
 
     private fun button(text: String, fill: Int, ink: Int) = context.label(15f, ink, true).apply {
@@ -447,7 +494,7 @@ class ShareScreen(context: Context) : LinearLayout(context) {
         }
         addView(code, LayoutParams(-1, 0, 1f).apply { topMargin = context.dp(20); bottomMargin = context.dp(20) })
         row(context.label(13f, Palette.MUTED).apply {
-            text = "About 350 MB, so use Wi-Fi. Android asks to allow installing from the browser. After that it works offline."
+            text = "About 420 MB, so use Wi-Fi. Android asks to allow installing from the browser. After that it works offline."
             gravity = Gravity.CENTER
             maxLines = 4
         })

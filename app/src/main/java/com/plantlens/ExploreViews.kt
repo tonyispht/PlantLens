@@ -6,7 +6,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 
 /** One plant on the Missions or Nearby list. */
-class Spot(val title: String, val sci: String, val tags: String, val alert: String?, val done: Boolean)
+class Spot(
+    val title: String, val sci: String, val tags: String, val alert: String?, val done: Boolean,
+    val picture: android.graphics.Bitmap? = null, val blooming: Boolean = false, val tree: Boolean = false,
+    val label: Label? = null,
+)
 
 /** Everything the Explore screen shows. Empty lists come with a [note] saying why. */
 class ExploreData(
@@ -14,16 +18,21 @@ class ExploreData(
     val streak: Int, val species: Int, val badges: List<Badge>,
 )
 
-/** Daily missions, what is around at this time of year, and the collection. */
+/** What is around at this time of year, daily missions, and the collection. */
 class ExploreScreen(context: Context) : LinearLayout(context) {
     enum class Tab { MISSIONS, NEARBY, BADGES }
+    enum class Filter(val title: String) { ALL("All"), BLOOM("In bloom"), TREES("Trees"), WARN("Warnings"), NEW("Not found") }
+
+    var onOpen: (Label) -> Unit = {}
+    var filter = Filter.ALL
+        private set
 
     val close = tab("Close")
-    private val tabs = mapOf(Tab.MISSIONS to tab("Missions"), Tab.NEARBY to tab("Nearby"), Tab.BADGES to tab("Badges"))
+    private val tabs = mapOf(Tab.NEARBY to tab("Near me"), Tab.MISSIONS to tab("Missions"), Tab.BADGES to tab("Badges"))
     private val body = LinearLayout(context).apply { orientation = VERTICAL; setPadding(context.dp(16), 0, context.dp(16), context.dp(20)) }
     private val scroll = ScrollView(context)
     private var data = ExploreData(emptyList(), emptyList(), "", 0, 0, emptyList())
-    var current = Tab.MISSIONS
+    var current = Tab.NEARBY
         private set
 
     init {
@@ -48,6 +57,16 @@ class ExploreScreen(context: Context) : LinearLayout(context) {
 
     fun select(which: Tab) { current = which; fill(); scroll.scrollTo(0, 0) }
 
+    fun pick(which: Filter) { filter = which; fill(); scroll.scrollTo(0, 0) }
+
+    private fun matches(s: Spot) = when (filter) {
+        Filter.ALL -> true
+        Filter.BLOOM -> s.blooming
+        Filter.TREES -> s.tree
+        Filter.WARN -> s.alert != null
+        Filter.NEW -> !s.done
+    }
+
     private fun fill() {
         for ((which, b) in tabs) b.setTextColor(if (which == current) Palette.LEAF else Palette.MUTED)
         body.removeAllViews()
@@ -61,10 +80,13 @@ class ExploreScreen(context: Context) : LinearLayout(context) {
                 }
             }
             Tab.NEARBY -> {
-                heading("Around you now", "Most recorded on iNaturalist")
+                heading("Around you right now", "From records on your phone")
                 if (data.nearby.isEmpty()) note(data.note)
                 else {
-                    data.nearby.forEachIndexed { i, s -> spot(s, if (s.done) "✅" else "${i + 1}") }
+                    chips()
+                    val shown = data.nearby.filter(::matches)
+                    if (shown.isEmpty()) note("Nothing on the list matches that just now.")
+                    shown.forEach { s -> spot(s, if (s.done) "✅" else "${data.nearby.indexOf(s) + 1}") }
                     note("These are records from the wider area, not a promise that you will see them. A plant with no warning here is not known to be safe.")
                 }
             }
@@ -74,6 +96,18 @@ class ExploreScreen(context: Context) : LinearLayout(context) {
                 note("Counts plants you saved with a species name.")
             }
         }
+    }
+
+    private fun chips() {
+        val row = LinearLayout(context)
+        for (f in Filter.entries) {
+            val chip = tab(f.title).apply { textSize = 12f; setTextColor(if (f == filter) Palette.LEAF else Palette.MUTED) }
+            chip.setPadding(context.dp(12), 0, context.dp(12), 0)
+            chip.setOnClickListener { pick(f) }
+            row.addView(chip, LayoutParams(-2, context.dp(34)).apply { marginEnd = context.dp(6) })
+        }
+        body.addView(android.widget.HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; addView(row) },
+            LayoutParams(-1, -2).apply { topMargin = context.dp(6) })
     }
 
     private fun heading(title: String, side: String) {
@@ -101,6 +135,16 @@ class ExploreScreen(context: Context) : LinearLayout(context) {
     private fun spot(s: Spot, mark: String) {
         val box = box()
         box.addView(context.label(15f, Palette.MUTED, true).apply { text = mark }, LayoutParams(context.dp(30), -2))
+        s.picture?.let { b ->
+            val image = android.widget.ImageView(context).apply {
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                background = rounded(0xFF1B2A20.toInt(), context.dp(12).toFloat())
+                clipToOutline = true
+                setImageBitmap(b)
+            }
+            box.addView(image, LayoutParams(context.dp(58), context.dp(58)).apply { marginEnd = context.dp(12) })
+        }
+        s.label?.let { l -> box.isClickable = true; box.setOnClickListener { onOpen(l) } }
         val words = LinearLayout(context).apply { orientation = VERTICAL }
         words.addView(context.label(16f, if (s.done) Palette.LEAF else Palette.INK, true).apply { text = s.title })
         words.addView(context.label(12f, Palette.MUTED).apply { text = listOf(s.sci, s.tags).filter { it.isNotEmpty() }.joinToString("  ·  ") },
