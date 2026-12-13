@@ -23,7 +23,7 @@ def one(job):
             im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert('RGB')
             side = min(im.size)
             im = im.crop(((im.width - side) // 2, (im.height - side) // 2, (im.width + side) // 2, (im.height + side) // 2))
-            im.resize((320, 320), Image.LANCZOS).save(path, 'JPEG', quality=60, optimize=True, progressive=True)
+            im.resize((320, 320), Image.LANCZOS).save(path, 'JPEG', quality=45, optimize=True, progressive=True)
             return True
         except Exception as e:
             last = e
