@@ -9,8 +9,8 @@ android {
         applicationId = "com.plantlens"
         minSdk = 29
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6"
+        versionCode = 10
+        versionName = "0.6.2"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug"); isMinifyEnabled = false } }

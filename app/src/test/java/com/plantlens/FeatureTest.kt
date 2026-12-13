@@ -100,6 +100,18 @@ class FeatureTest {
         assertEquals(listOf("https://a/2.jpg" to "(c) A"), got)
     }
 
+    @Test fun aCrashIsKeptForTheNextStart() {
+        val app = RuntimeEnvironment.getApplication()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, _ -> }      // stands in for Android's own
+        CrashLog.install(app)
+        Thread { throw IllegalStateException("boom in details") }.apply { start(); join() }
+        val report = CrashLog.take(app)!!
+        assertTrue(report, "boom in details" in report && "PlantLens" in report)
+        assertNull(CrashLog.take(app))
+        Thread.setDefaultUncaughtExceptionHandler(before)
+    }
+
     private fun shot(v: View, name: String, w: Int = 412, h: Int = 915) {
         val c = v.context
         v.measure(View.MeasureSpec.makeMeasureSpec(c.dp(w), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(c.dp(h), View.MeasureSpec.EXACTLY))

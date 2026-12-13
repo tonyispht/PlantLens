@@ -2,6 +2,7 @@ package com.plantlens
 
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.InflaterInputStream
@@ -78,5 +79,19 @@ fun readPhotos(pak: Pak, label: Int): List<Photo> {
         val credit = ByteArray(b.short.toInt() and 0xFFFF).also { b.get(it) }
         val jpeg = ByteArray(b.int).also { b.get(it) }
         Photo(jpeg, credit.toString(Charsets.UTF_8))
+    }
+}
+
+/**
+ * A [Pak] stored at some position inside a larger file. [open] gives a fresh stream on that file and the
+ * position. Every read opens and closes its own: a stream held on to can be closed by Android's memory
+ * cleanup while the app still wants it.
+ */
+fun streamPak(open: () -> Pair<FileInputStream, Long>): Pak = Pak { offset, length ->
+    val (stream, start) = open()
+    stream.use {
+        val b = ByteBuffer.allocate(length)
+        while (b.hasRemaining()) if (it.channel.read(b, start + offset + b.position()) < 0) break
+        b.array()
     }
 }

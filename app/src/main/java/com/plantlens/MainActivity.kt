@@ -137,6 +137,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -241,6 +242,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         locator.start()
         updates.resumed()
+        CrashLog.show(this)
         updates.quietCheck { found ->
             pending = found
             screen.update.text = "Version ${found.version} is ready  ·  tap to update"
@@ -334,13 +336,7 @@ class MainActivity : ComponentActivity() {
 
     /** Reads single records straight out of the APK, so the plant pages take no memory until opened. */
     private fun openPak(name: String): Pak? = try {
-        val fd = assets.openFd(name)
-        val channel = fd.createInputStream().channel
-        Pak { offset, length ->
-            val b = java.nio.ByteBuffer.allocate(length)
-            while (b.hasRemaining()) if (channel.read(b, fd.startOffset + offset + b.position()) < 0) break
-            b.array()
-        }
+        streamPak { assets.openFd(name).let { it.createInputStream() to it.startOffset } }
     } catch (e: java.io.IOException) {
         Log.e(TAG, "no $name", e)
         null
